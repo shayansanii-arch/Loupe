@@ -202,6 +202,35 @@ final class ScanStore {
         return blocks
     }
 
+    /// The pages as they look (for To Word), kept with the scan once read. Edits made in the app are saved here.
+    func layout(_ s: SavedScan) async -> LDoc {
+        let url = Self.folder(s).appendingPathComponent("layout.json")
+        if let d = try? Data(contentsOf: url), let l = try? JSONDecoder().decode(LDoc.self, from: d) { return l }
+        let pages = zip(pageURLs(s), Self.pageSizes(s)).compactMap { u, size -> (CGImage, CGSize)? in
+            UIImage(contentsOfFile: u.path)?.cgImage.map { ($0, size) }
+        }
+        let doc = await LayoutAnalyzer.analyze(pages)
+        try? JSONEncoder().encode(doc).write(to: url)
+        return doc
+    }
+
+    nonisolated static func saveLayout(_ s: SavedScan, _ doc: LDoc) {
+        try? JSONEncoder().encode(doc).write(to: folder(s).appendingPathComponent("layout.json"), options: .atomic)
+    }
+
+    /// The spreadsheet version (for To Excel), made from the layout once, then edited in the app.
+    func sheets(_ s: SavedScan) async -> [LSheet] {
+        let url = Self.folder(s).appendingPathComponent("sheets.json")
+        if let d = try? Data(contentsOf: url), let l = try? JSONDecoder().decode([LSheet].self, from: d) { return l }
+        let sheets = XlsxLayoutWriter.sheets(await layout(s))
+        try? JSONEncoder().encode(sheets).write(to: url)
+        return sheets
+    }
+
+    nonisolated static func saveSheets(_ s: SavedScan, _ sheets: [LSheet]) {
+        try? JSONEncoder().encode(sheets).write(to: folder(s).appendingPathComponent("sheets.json"), options: .atomic)
+    }
+
     /// Writes a file for sharing (in a fresh temporary folder, named after the scan).
     nonisolated static func exportFile(_ data: Data, name: String, ext: String) -> URL? {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString)")

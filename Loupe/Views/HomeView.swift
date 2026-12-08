@@ -88,6 +88,19 @@ struct RootView: View {
         .fullScreenCover(isPresented: Binding(get: { model.isScanning }, set: { if !$0 { model.cancelFlow() } })) {
             FlowView(model: model, store: store)
         }
+        .onChange(of: model.handoff) { _, h in
+            guard let h else { return }
+            model.handoff = nil
+            // Let the camera close first.
+            Task {
+                try? await Task.sleep(for: .milliseconds(450))
+                switch h {
+                case .idPhoto: nav.path.append(.idPhoto)
+                case .pick(let t): nav.picking = t
+                case .open(let t, let id): if let s = store.scans.first(where: { $0.id == id }) { nav.open(t, on: s) }
+                }
+            }
+        }
         .sheet(isPresented: Binding(get: { !welcomed && !Self.uiTesting }, set: { if !$0 { welcomed = true } })) {
             WelcomeSheet { welcomed = true }
         }
@@ -114,7 +127,8 @@ extension View {
             case .pages(let s, let m): PageEditorView(scan: s, mode: m, store: store, model: model)
             case .merge: MergeView(store: store, model: model)
             case .sign(let s): SignView(scan: s, store: store, model: model)
-            case .convert(let s, let t): ConvertView(scan: s, target: t, store: store)
+            case .convert(let s, .word): WordEditorView(scan: s, store: store)
+            case .convert(let s, .excel): ExcelEditorView(scan: s, store: store)
             case .translate(let s): TranslateView(scan: s, store: store)
             case .idPhoto: IDPhotoView(store: store, model: model)
             }
@@ -276,13 +290,13 @@ struct HomeView: View {
                     ToolTile(icon: "text.viewfinder", title: "Text")
                 }
                 .accessibilityIdentifier("tool.text")
-                Button { nav.picking = .word } label: { ToolTile(icon: "doc.richtext", title: "To Word") }
+                Button { Task { await model.startScan(.scan, mode: .word) } } label: { ToolTile(icon: "doc.richtext", title: "To Word") }
                     .buttonStyle(.plain).accessibilityIdentifier("tool.word")
                 Button { nav.picking = .sign } label: { ToolTile(icon: "signature", title: "Sign") }
                     .buttonStyle(.plain).accessibilityIdentifier("tool.sign")
                 Button { nav.path.append(.idPhoto) } label: { ToolTile(icon: "person.crop.square", title: "ID Photo") }
                     .buttonStyle(.plain).accessibilityIdentifier("tool.idPhoto")
-                Button { nav.picking = .translate } label: { ToolTile(icon: "translate", title: "Translate") }
+                Button { Task { await model.startScan(.scan, mode: .translate) } } label: { ToolTile(icon: "translate", title: "Translate") }
                     .buttonStyle(.plain).accessibilityIdentifier("tool.translate")
             }
             .padding(.vertical, 14)

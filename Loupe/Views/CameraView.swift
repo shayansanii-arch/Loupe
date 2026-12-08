@@ -36,6 +36,45 @@ struct FlowView: View {
     }
 }
 
+// MARK: - Mode strip
+
+/// Scrolling row of tools under the shutter; the chosen one is centred and yellow.
+struct ModeStrip: View {
+    let selected: CameraMode
+    let onPick: (CameraMode) -> Void
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(CameraMode.allCases) { m in
+                        Button { onPick(m) } label: {
+                            Text(m.rawValue.uppercased())
+                                .font(.footnote.weight(.semibold)).tracking(0.6)
+                                .foregroundStyle(m == selected ? Color.yellow : .white.opacity(0.85))
+                                .padding(.horizontal, 12).frame(minHeight: 44)
+                                .background(m == selected ? Capsule().fill(.white.opacity(0.14)) : nil)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .id(m)
+                        .accessibilityIdentifier("mode.\(m.rawValue)")
+                        .accessibilityAddTraits(m == selected ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, 140)
+            }
+            .onAppear { proxy.scrollTo(selected, anchor: .center) }
+            .onChange(of: selected) { withAnimation(.snappy) { proxy.scrollTo(selected, anchor: .center) } }
+        }
+        .frame(height: 48)
+        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.15),
+                                     .init(color: .black, location: 0.85), .init(color: .clear, location: 1)],
+                             startPoint: .leading, endPoint: .trailing))
+        .accessibilityIdentifier("modeStrip")
+    }
+}
+
 // MARK: - Camera
 
 struct CameraView: View {
@@ -54,6 +93,9 @@ struct CameraView: View {
 
     var hint: String {
         if purpose != .page { return "Fit the card inside the frame" }
+        if model.pages.isEmpty, !model.mode.hint.isEmpty, model.liveQuad == nil || model.edgeMode == .manual {
+            return model.mode.hint
+        }
         if model.edgeMode == .manual { return "Take the photo, then set the corners yourself" }
         return model.liveQuad == nil ? "Point the camera at the page" : "Page found · tap the button"
     }
@@ -81,6 +123,15 @@ struct CameraView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 30).onEnded { v in
+                    // Swipe sideways to change mode, as in the Camera app.
+                    guard abs(v.translation.width) > 60, abs(v.translation.width) > abs(v.translation.height) * 1.5 else { return }
+                    let all = CameraMode.allCases
+                    guard let i = all.firstIndex(of: model.mode) else { return }
+                    let j = v.translation.width < 0 ? min(all.count - 1, i + 1) : max(0, i - 1)
+                    withAnimation(.snappy) { model.switchMode(all[j]) }
+                })
                 bottomBar
             }
             if model.flash { Color.white.ignoresSafeArea().allowsHitTesting(false) }
@@ -138,6 +189,18 @@ struct CameraView: View {
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .background(Capsule().fill(.black.opacity(0.45)))
                 .accessibilityIdentifier("cameraHint")
+            if let tool = model.mode.tool, model.pages.isEmpty {
+                Button { model.handoff = .pick(tool); model.cancelFlow() } label: {
+                    Label("Use a saved scan", systemImage: "doc.on.doc")
+                        .font(.footnote.weight(.semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 14).frame(minHeight: 36)
+                        .background(Capsule().fill(.white.opacity(0.16)))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("useSavedScan")
+            }
             Text(stepTitle)
                 .font(.caption.weight(.semibold)).tracking(1.2)
                 .foregroundStyle(.white.opacity(0.85))
@@ -196,6 +259,9 @@ struct CameraView: View {
                 .frame(width: 64, height: 64)
             }
             .padding(.horizontal, 32)
+            if model.pages.isEmpty && model.pending.isEmpty {
+                ModeStrip(selected: model.mode) { m in withAnimation(.snappy) { model.switchMode(m) } }
+            }
         }
         .padding(.top, 12)
         .padding(.bottom, 18)

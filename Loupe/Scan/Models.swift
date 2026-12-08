@@ -136,6 +136,38 @@ enum CameraPurpose: Hashable { case page, idFront, idBack }
 
 enum ScanKind: String { case scan, idCard }
 
+/// The modes in the camera's tool strip, like Photo / Video / Portrait in the Camera app.
+enum CameraMode: String, CaseIterable, Identifiable {
+    case idPhoto = "ID Photo", idCard = "ID Card", scan = "Scan", word = "To Word", excel = "To Excel",
+         text = "Text", translate = "Translate"
+    var id: String { rawValue }
+    /// The tool that opens on the new scan once it is saved.
+    var tool: ScanTool? {
+        switch self {
+        case .word: return .word
+        case .excel: return .excel
+        case .text: return .text
+        case .translate: return .translate
+        default: return nil
+        }
+    }
+    var hint: String {
+        switch self {
+        case .word: return "Then it opens as an editable Word page"
+        case .excel: return "Tables become an editable sheet"
+        case .text: return "Then the text is ready to copy"
+        case .translate: return "Then it is translated on this iPhone"
+        default: return ""
+        }
+    }
+}
+
+enum Handoff: Equatable {
+    case idPhoto
+    case pick(ScanTool)
+    case open(ScanTool, UUID)
+}
+
 enum FlashMode: String, CaseIterable, Identifiable {
     case off = "Off", on = "On", flash = "Flash"
     var id: String { rawValue }

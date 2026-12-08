@@ -24,6 +24,10 @@ final class ScanModel {
     }
 
     var busy = false
+    /// What the camera is for: plain scan, or straight on to Word, Excel, text…
+    var mode: CameraMode = .scan
+    /// Something for the main screens to do when the scan flow ends.
+    var handoff: Handoff?
     var errorText: String?
     var toast: String?
 
@@ -63,16 +67,39 @@ final class ScanModel {
 
     // MARK: - Starting
 
-    func startScan(_ k: ScanKind) async {
+    func startScan(_ k: ScanKind, mode m: CameraMode? = nil) async {
         guard await CameraController.requestAccess() else {
             errorText = "Camera access is off. Turn it on in Settings › Loupe."
             return
         }
         resetDocument()
         kind = k
+        mode = m ?? (k == .idCard ? .idCard : .scan)
         category = k == .idCard ? .idCard : .document
         title = defaultTitle()
         push(.camera(k == .idCard ? .idFront : .page))
+    }
+
+    /// The tool strip under the shutter: what the next photos are for.
+    func switchMode(_ m: CameraMode) {
+        guard m != mode, pages.isEmpty, pending.isEmpty else { return }
+        switch m {
+        case .idPhoto:
+            handoff = .idPhoto
+            cancelFlow()
+            return
+        case .idCard:
+            kind = .idCard; category = .idCard
+            idSides = [:]
+            path = [.camera(.idFront)]
+        default:
+            if kind == .idCard {
+                kind = .scan; category = .document
+                path = [.camera(.page)]
+            }
+        }
+        mode = m
+        title = defaultTitle()
     }
 
     /// Adds imported images as pages (edges found automatically in Auto mode) and opens the review.
@@ -456,8 +483,10 @@ final class ScanModel {
             Task { _ = await store.recognizeText(saved) }   // for search; runs in the background
         }
         let n = rendered.count
+        let next = mode.tool
         cancelFlow()
         toast = "Saved · \(n) page\(n == 1 ? "" : "s")"
+        if let next { handoff = .open(next, meta.id) }
     }
 
     #if DEBUG
@@ -471,10 +500,11 @@ final class ScanModel {
     static func samplePDF(pages n: Int) -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("sample.pdf")
         let r = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 595, height: 842))
+        let docs = ProcessInfo.processInfo.arguments.contains("-sampleDocs")
         try? r.pdfData { ctx in
-            for i in 1...n {
+            for i in 1...(docs ? 2 : n) {
                 ctx.beginPage()
-                SimulatorCamera.samplePage(number: i, size: CGSize(width: 595, height: 842))
+                (docs ? SampleDocs.page(i) : SimulatorCamera.samplePage(number: i, size: CGSize(width: 595, height: 842)))
                     .draw(in: CGRect(x: 0, y: 0, width: 595, height: 842))
             }
         }.write(to: url)

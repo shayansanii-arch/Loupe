@@ -64,98 +64,6 @@ struct TableGrid: View {
     }
 }
 
-/// To Word / To Excel: reads the layout of the pages on the device, shows it, exports .docx, .xlsx or .csv.
-struct ConvertView: View {
-    let scan: SavedScan
-    let target: ConvertTarget
-    let store: ScanStore
-    @State private var blocks: [DocBlock]?
-    @State private var file: URL?
-    @State private var csv: URL?
-
-    var tables: [[[String]]] { blocks?.tables ?? [] }
-
-    var body: some View {
-        ScrollView {
-            if let blocks {
-                VStack(alignment: .leading, spacing: 16) {
-                    if target == .excel {
-                        if tables.isEmpty {
-                            Label("No tables found. The text is exported one line per row.", systemImage: "info.circle")
-                                .font(.footnote).foregroundStyle(.secondary)
-                                .accessibilityIdentifier("noTables")
-                        } else {
-                            Text("\(tables.count) table\(tables.count == 1 ? "" : "s") found").font(.footnote).foregroundStyle(.secondary)
-                                .accessibilityIdentifier("tablesFound")
-                            ForEach(Array(tables.enumerated()), id: \.offset) { _, t in TableGrid(rows: t) }
-                        }
-                    } else {
-                        if blocks.isEmpty {
-                            ContentUnavailableView("No text found", systemImage: "text.viewfinder")
-                        }
-                        BlocksView(blocks: blocks)
-                            .padding(20)
-                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
-                            .accessibilityIdentifier("wordPreview")
-                    }
-                }
-                .padding(20)
-            } else {
-                VStack(spacing: 12) {
-                    ProgressView()
-                    Text("Reading the layout…").font(.footnote).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity).padding(.top, 120)
-            }
-        }
-        .background(Color(.systemGroupedBackground))
-        .navigationTitle(target == .word ? "To Word" : "To Excel")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if let file {
-                ToolbarItem(placement: .primaryAction) {
-                    ShareLink(item: file) { Label(target == .word ? "Export .docx" : "Export .xlsx", systemImage: "square.and.arrow.up") }
-                        .accessibilityIdentifier("exportOffice")
-                }
-            }
-            if let csv {
-                ToolbarItem(placement: .secondaryAction) {
-                    ShareLink(item: csv) { Label("Export CSV", systemImage: "tablecells") }
-                }
-            }
-        }
-        .task {
-            let b = await store.blocks(scan)
-            blocks = b
-            let s = scan
-            if target == .word {
-                file = await Task.detached { ScanStore.exportFile(DocxWriter.make(b, title: s.title), name: s.title, ext: "docx") }.value
-            } else {
-                let rows = Self.sheetRows(b)
-                file = await Task.detached {
-                    ScanStore.exportFile(XlsxWriter.make(rows.enumerated().map { ("Table \($0.offset + 1)", $0.element) }), name: s.title, ext: "xlsx")
-                }.value
-                if let first = rows.first {
-                    csv = ScanStore.exportFile(Data(XlsxWriter.csv(first).utf8), name: s.title, ext: "csv")
-                }
-            }
-        }
-    }
-
-    /// Tables if there are any; otherwise every line of text as a row.
-    static func sheetRows(_ b: [DocBlock]) -> [[[String]]] {
-        let t = b.tables
-        if !t.isEmpty { return t }
-        let lines = b.compactMap { blk -> [String]? in
-            switch blk {
-            case .heading(let s), .paragraph(let s), .listItem(let s): return [s]
-            default: return nil
-            }
-        }
-        return [lines]
-    }
-}
-
 // MARK: - Translate
 
 /// Translates the scan's text on the device (Apple Translation). Languages are downloaded once by iOS.
@@ -175,22 +83,34 @@ struct TranslateView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Text("Translate to").foregroundStyle(.secondary)
-                    Spacer()
-                    Picker("Language", selection: $target) {
-                        ForEach(languages, id: \.self) { l in Text(Self.name(l)).tag(Optional(l)) }
+                VStack(spacing: 4) {
+                    Text("Translate to").font(.footnote).foregroundStyle(.secondary)
+                    Menu {
+                        Picker("Language", selection: $target) {
+                            ForEach(languages, id: \.self) { l in Text(name(l)).tag(Optional(l)) }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(target.map(name) ?? "Choose")
+                                .font(.title3.weight(.semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                            Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold))
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .accessibilityIdentifier("targetLanguage")
                 }
-                .padding(.horizontal, 16).padding(.vertical, 6)
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .frame(maxWidth: .infinity)
                 .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
 
                 Button {
                     guard let target else { return }
                     if let src = NLLanguageRecognizer.dominantLanguage(for: blocks?.plainText ?? ""),
                        Locale.Language(identifier: src.rawValue).languageCode == target.languageCode {
-                        error = "The text is already in \(Self.name(target)). Choose another language."
+                        error = "The text is already in \(name(target)). Choose another language."
                         return
                     }
                     translated = nil
@@ -275,6 +195,15 @@ struct TranslateView: View {
         Locale.current.localizedString(forIdentifier: l.minimalIdentifier) ?? l.minimalIdentifier
     }
 
+    /// Short name: just the language, with the region only when two entries share a language.
+    func name(_ l: Locale.Language) -> String {
+        let code = l.languageCode?.identifier ?? l.minimalIdentifier
+        let lang = Locale.current.localizedString(forLanguageCode: code) ?? Self.name(l)
+        let same = languages.filter { $0.languageCode == l.languageCode }.count
+        guard same > 1, let region = l.region, let r = Locale.current.localizedString(forRegionCode: region.identifier) else { return lang }
+        return "\(lang) (\(r))"
+    }
+
     private func run(_ session: TranslationSession) async {
         guard let blocks else { working = false; return }
         // Every piece of text, with an id so the answers can be put back in place.
@@ -310,7 +239,7 @@ struct TranslateView: View {
                 }
             }
             translated = out
-            let title = scan.title + " (" + (target.map(Self.name) ?? "") + ")"
+            let title = scan.title + " (" + (target.map { name($0) } ?? "") + ")"
             file = ScanStore.exportFile(DocxWriter.make(out, title: title), name: title, ext: "docx")
         } catch {
             self.error = "Could not translate: \(error.localizedDescription)"

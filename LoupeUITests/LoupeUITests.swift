@@ -417,15 +417,29 @@ final class LoupeUITests: XCTestCase {
         wait("tools.word")
         app.tabBars.buttons["Home"].tap()
 
-        // To Word from Home (pick the scan).
+        // To Word from Home opens the camera in To Word mode; a photo goes straight to the Word editor.
         tap("tool.word")
+        wait("modeStrip", 20)
+        XCTAssertTrue(el("mode.To Word").isSelected, "To Word should be the chosen camera mode")
+        shootPage()
+        wait("save", 20)
+        saveCurrent("Shot")
+        wait("wordPreview", 90)
+        wait("exportOffice", 30)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        // Or pick a saved scan from the camera instead.
+        tap("tool.word")
+        tap("useSavedScan")
         tap("pick.Report")
         wait("wordPreview", 90)
         wait("exportOffice", 30)
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
-        // To Excel from the viewer: page 3 has a table.
-        tap("scanRow")
+        // To Excel from the viewer: page 3 of "Report" has a table.
+        let report = app.descendants(matching: .any).matching(identifier: "scanRow").matching(NSPredicate(format: "label CONTAINS 'Report'")).firstMatch
+        XCTAssertTrue(report.waitForExistence(timeout: 10), "Report row missing")
+        report.tap()
         viewerMenu("To Excel")
         wait("tablesFound", 90)
         wait("tablePreview")
@@ -447,6 +461,12 @@ final class LoupeUITests: XCTestCase {
         // Translate: shows the original and a language; translating needs the language downloaded by iOS.
         app.tabBars.buttons["Tools"].tap()
         tap("tools.translate")
+        wait("modeStrip", 20)
+        // Switch tools in the strip, then use a saved scan.
+        tap("mode.To Excel")
+        XCTAssertTrue(el("mode.To Excel").isSelected)
+        tap("mode.Translate")
+        tap("useSavedScan")
         tap("pick.Report")
         wait("originalText", 90)
         wait("targetLanguage")
@@ -456,6 +476,48 @@ final class LoupeUITests: XCTestCase {
                                        expectation(for: done, evaluatedWith: el("translateError"))],
                                  timeout: 30, enforceOrder: false)
         print("TRANSLATE-RESULT:", r.rawValue, el("targetLanguage").label, el("targetLanguage").value ?? "", el("translatedText").exists, el("translateError").exists ? el("translateError").label : "-")
+    }
+
+    /// To Word and To Excel keep the look of the page: run with sample CV and form pages.
+    func test9_LayoutWordExcel() {
+        launch(["-testImport", "-sampleDocs"])
+        tap("tool.files")
+        waitLabel("reviewTitle", contains: "2 Pages", 30)
+        saveCurrent("Docs")
+        func shot(_ name: String) {
+            let a = XCTAttachment(screenshot: app.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a)
+        }
+        tap("scanRow")
+        viewerMenu("To Word")
+        wait("wordPreview", 120)
+        wait("docText", 30)
+        sleep(1); shot("L1-word")
+        app.swipeUp(); sleep(1); shot("L2-word-page2")
+        app.swipeDown(); app.swipeDown()
+        // Select a line, make it bold, edit it.
+        app.descendants(matching: .any).matching(identifier: "docText").element(boundBy: 0).tap()
+        tap("fmtBigger")
+        tap("fmtEdit")
+        let f = wait("editField0")
+        f.typeText(" Edited")
+        tap("editDone")
+        sleep(1); shot("L3-word-edited")
+        tap("exportOffice")
+        sleep(2); shot("L4-word-share")
+        app.swipeDown(velocity: .fast)
+        sleep(1)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        viewerMenu("To Excel")
+        wait("tablePreview", 120)
+        sleep(1); shot("L5-excel")
+        app.descendants(matching: .any).matching(identifier: "cell.A2").firstMatch.tap()
+        tap("fmtBold")
+        sleep(1); shot("L6-excel-selected")
+        tap("exportOffice")
+        let x = app.buttons["Excel (.xlsx)"].firstMatch
+        XCTAssertTrue(x.waitForExistence(timeout: 5)); x.tap()
+        sleep(3); shot("L7-excel-share")
     }
 
     /// Not a check: saves screenshots of the main screens (run on its own).
@@ -480,5 +542,8 @@ final class LoupeUITests: XCTestCase {
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.navigationBars.buttons.element(boundBy: 0).tap()
         tap("tool.idPhoto"); sleep(1); shot("7-idphoto")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        tap("tool.word"); wait("modeStrip", 20); sleep(2); shot("8-camera-word")
+        tap("mode.To Excel"); tap("mode.Text"); tap("mode.Translate"); tap("useSavedScan"); tap("pick.Contract"); wait("originalText", 90); sleep(2); shot("9-translate")
     }
 }

@@ -90,9 +90,9 @@ struct ToolsView: View {
             }
             Section("Convert") {
                 row("text.viewfinder", "Extract Text", "Copy the text of a scan (Persian too)", "tools.text") { nav.picking = .text }
-                row("doc.richtext", "To Word", "An editable Word document with headings and tables", "tools.word") { nav.picking = .word }
-                row("tablecells", "To Excel", "Tables become a spreadsheet", "tools.excel") { nav.picking = .excel }
-                row("translate", "Translate", "Translate a scan on this iPhone", "tools.translate") { nav.picking = .translate }
+                row("doc.richtext", "To Word", "Photograph a page and edit it like a Word document", "tools.word") { Task { await model.startScan(.scan, mode: .word) } }
+                row("tablecells", "To Excel", "Photograph a table and edit it like a spreadsheet", "tools.excel") { Task { await model.startScan(.scan, mode: .excel) } }
+                row("translate", "Translate", "Photograph a page and translate it on this iPhone", "tools.translate") { Task { await model.startScan(.scan, mode: .translate) } }
             }
             Section("PDF Tools") {
                 row("rectangle.stack.badge.plus", "Merge", "Join several scans into one PDF", "tools.merge") { nav.path.append(.merge) }
