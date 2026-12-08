@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Green outline of the page detected live in the camera preview.
+/// Outline of the page found live in the camera preview.
 struct LiveQuadOverlay: View {
     let quad: [CGPoint]?
     let aspect: CGFloat   // frame width / height
@@ -11,8 +11,8 @@ struct LiveQuadOverlay: View {
             if let q = quad, q.count == 4 {
                 let pts = q.map { CGPoint(x: r.minX + $0.x * r.width, y: r.minY + $0.y * r.height) }
                 ZStack {
-                    QuadShape(points: pts).fill(Color.green.opacity(0.22))
-                    QuadShape(points: pts).stroke(Color.green, lineWidth: 2.5)
+                    QuadShape(points: pts).fill(Color.accentColor.opacity(0.18))
+                    QuadShape(points: pts).stroke(Color.accentColor, lineWidth: 2)
                 }
                 .animation(.easeOut(duration: 0.12), value: pts.map { $0.x + $0.y * 7 })
             }
@@ -47,40 +47,55 @@ struct QuadShape: Shape {
 /// Drag the 4 corners (or the 4 edges) of the page; a magnifier shows the spot under the finger.
 struct CornerEditorView: View {
     @Bindable var model: ScanModel
-    let purpose: CameraPurpose
+    let target: CornerTarget
     let onCancel: () -> Void
+    @State private var quad: [CGPoint] = []
     @State private var dragging: Int? = nil        // 0-3 corner, 4-7 edge
     @State private var dragStart: [CGPoint] = []
     @State private var finger: CGPoint = .zero
 
-    var cap: Capture? { model.captures[purpose] }
+    var cap: Capture? { model.capture(for: target) }
+    var isRecrop: Bool { if case .page = target { return true } else { return false } }
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            VStack(spacing: 10) {
-                TopBar(title: "Adjust edges", subtitle: cap?.detected == nil ? "Not found automatically · drag the corners" : "Drag a corner or an edge",
-                       onBack: { model.back() }, onCancel: onCancel)
-                if let cap {
+            VStack(spacing: 12) {
+                HStack {
+                    RoundButton(icon: "chevron.left", label: isRecrop ? "Back" : "Retake", id: "back") { model.back() }
+                    Spacer()
+                    VStack(spacing: 2) {
+                        Text("Adjust Corners").font(.headline).foregroundStyle(.white)
+                        Text(subtitle).font(.caption).foregroundStyle(.white.opacity(0.6))
+                            .accessibilityIdentifier("cornersSubtitle")
+                    }
+                    Spacer()
+                    RoundButton(icon: "xmark", label: "Close", id: "close", action: onCancel)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+
+                if let cap, quad.count == 4 {
                     GeometryReader { geo in
                         let r = fitRect(aspect: cap.size.width / cap.size.height, in: geo.size)
                         let k = r.width / cap.size.width       // view pt per photo px
-                        let pts = cap.quad.map { CGPoint(x: r.minX + $0.x * k, y: r.minY + $0.y * k) }
+                        let pts = quad.map { CGPoint(x: r.minX + $0.x * k, y: r.minY + $0.y * k) }
                         ZStack(alignment: .topLeading) {
                             Image(decorative: cap.preview, scale: 1).resizable()
                                 .frame(width: r.width, height: r.height)
                                 .position(x: r.midX, y: r.midY)
-                            QuadShape(points: pts).fill(Brand.teal.opacity(0.18))
-                            QuadShape(points: pts).stroke(Brand.teal, lineWidth: 2.5)
+                            QuadShape(points: pts).fill(Color.accentColor.opacity(0.14))
+                            QuadShape(points: pts).stroke(Color.accentColor, lineWidth: 2)
                             ForEach(0..<4, id: \.self) { i in
-                                Circle().fill(.white).frame(width: 24, height: 24)
-                                    .overlay(Circle().stroke(Brand.teal, lineWidth: 4))
+                                Circle().fill(.white).frame(width: 22, height: 22)
+                                    .overlay(Circle().stroke(Color.accentColor, lineWidth: 3))
+                                    .shadow(radius: 2)
                                     .position(pts[i])
                             }
                             ForEach(0..<4, id: \.self) { i in
                                 let a = pts[i], b = pts[(i + 1) % 4]
-                                Capsule().fill(.white).frame(width: 30, height: 9)
-                                    .overlay(Capsule().stroke(Brand.teal, lineWidth: 2.5))
+                                Capsule().fill(.white).frame(width: 26, height: 8)
+                                    .overlay(Capsule().stroke(Color.accentColor, lineWidth: 2))
                                     .rotationEffect(.radians(atan2(b.y - a.y, b.x - a.x)))
                                     .position(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
                             }
@@ -93,31 +108,47 @@ struct CornerEditorView: View {
                         .gesture(DragGesture(minimumDistance: 0)
                             .onChanged { v in drag(v, cap: cap, pts: pts, k: k, bounds: r) }
                             .onEnded { _ in dragging = nil })
+                        .accessibilityIdentifier("cornerCanvas")
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 16)
+                } else {
+                    Spacer()
                 }
-                HStack(spacing: 10) {
-                    SmallGlassButton(title: "Retake", icon: "arrow.counterclockwise") { model.back() }
-                    SmallGlassButton(title: "Auto", icon: "wand.and.stars") {
-                        if let d = cap?.detected { model.setQuad(d, for: purpose) }
+
+                HStack(spacing: 4) {
+                    ToolbarItemButton(icon: "viewfinder", title: "Auto", id: "cornersAuto", tint: .white) {
+                        if let d = cap?.detected { quad = d }
                     }
                     .disabled(cap?.detected == nil)
-                    SmallGlassButton(title: "All", icon: "arrow.up.left.and.arrow.down.right") {
-                        if let c = cap { model.setQuad(c.full, for: purpose) }
+                    ToolbarItemButton(icon: "arrow.up.left.and.arrow.down.right", title: "Full", id: "cornersFull", tint: .white) {
+                        if let c = cap { quad = c.full }
                     }
-                    Button { Task { await model.confirmCorners(purpose) } } label: {
-                        HStack { Text("Next"); Image(systemName: "chevron.right") }
-                            .font(.headline).foregroundStyle(.white)
-                            .padding(.horizontal, 18).frame(height: 46)
-                            .background(Brand.gradient, in: Capsule())
+                    Spacer()
+                    Button { Task { await model.confirmCorners(target, quad: quad) } } label: {
+                        Text(isRecrop ? "Done" : "Next")
+                            .font(.headline).foregroundStyle(.black)
+                            .padding(.horizontal, 28).frame(height: 48)
+                            .background(Capsule().fill(.white))
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .disabled(model.busy)
+                    .disabled(model.busy || quad.count != 4)
+                    .accessibilityIdentifier("cornersDone")
                 }
-                .padding(.bottom, 10)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 12)
             }
-            if model.busy { ProgressView().tint(.white).scaleEffect(1.5) }
+            if model.busy { ProgressView().tint(.white).controlSize(.large) }
         }
+        .statusBarHidden()
+        .onAppear { quad = cap?.quad ?? [] }
+        .onChange(of: target) { quad = cap?.quad ?? [] }
+    }
+
+    private var subtitle: String {
+        guard let cap else { return "" }
+        if model.edgeMode == .manual && !isRecrop && cap.detected == nil { return "Manual · drag the corners" }
+        return cap.detected == nil ? "Edges not found · drag the corners" : "Drag a corner or an edge"
     }
 
     private func drag(_ v: DragGesture.Value, cap: Capture, pts: [CGPoint], k: CGFloat, bounds r: CGRect) {
@@ -136,7 +167,7 @@ struct CornerEditorView: View {
             }
             guard let p = pick else { return }
             dragging = p
-            dragStart = cap.quad
+            dragStart = quad
         }
         guard let d = dragging else { return }
         let dx = v.translation.width / k, dy = v.translation.height / k
@@ -152,25 +183,7 @@ struct CornerEditorView: View {
             q[i] = clamp(CGPoint(x: dragStart[i].x + dx, y: dragStart[i].y + dy))
             q[j] = clamp(CGPoint(x: dragStart[j].x + dx, y: dragStart[j].y + dy))
         }
-        model.setQuad(q, for: purpose)
-    }
-}
-
-struct SmallGlassButton: View {
-    let title: String, icon: String
-    let action: () -> Void
-    @Environment(\.isEnabled) private var enabled
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 2) {
-                Image(systemName: icon).font(.subheadline.weight(.semibold))
-                Text(title).font(.caption2.weight(.semibold))
-            }
-            .foregroundStyle(.white.opacity(enabled ? 1 : 0.4))
-            .frame(width: 62, height: 50)
-            .glass(RoundedRectangle(cornerRadius: 16), interactive: true)
-        }
-        .buttonStyle(.plain)
+        quad = q
     }
 }
 
@@ -188,13 +201,14 @@ struct Magnifier: View {
             ctx.translateBy(x: size / 2 - point.x * zoom, y: size / 2 - point.y * zoom)
             ctx.scaleBy(x: zoom, y: zoom)
             ctx.draw(Image(decorative: image, scale: 1).resizable(), in: imageRect)
-            ctx.stroke(QuadShape(points: quad).path(in: .zero), with: .color(.green), lineWidth: 1 / zoom * 1.5)
+            ctx.stroke(QuadShape(points: quad).path(in: .zero), with: .color(.accentColor), lineWidth: 1 / zoom * 1.5)
         }
-        .overlay(Image(systemName: "plus").foregroundStyle(.green).font(.title3.weight(.light)))
+        .overlay(Image(systemName: "plus").foregroundStyle(.white).font(.title3.weight(.light)).shadow(radius: 1))
         .background(Color.black)
         .frame(width: size, height: size)
         .clipShape(Circle())
-        .overlay(Circle().stroke(.white, lineWidth: 3))
+        .overlay(Circle().stroke(.white, lineWidth: 2))
         .shadow(radius: 6)
+        .accessibilityIdentifier("magnifier")
     }
 }

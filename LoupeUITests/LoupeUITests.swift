@@ -1,0 +1,284 @@
+import XCTest
+
+/// Walks through every control Shyno listed. Runs on the Simulator (fake camera photo) and on the iPhone.
+final class LoupeUITests: XCTestCase {
+    var app: XCUIApplication!
+
+    override func setUp() {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchArguments += ["-uiTesting"]
+    }
+
+    private func launch(_ extra: [String] = []) {
+        app.launchArguments += extra
+        app.launch()
+        allowCameraIfAsked()
+    }
+
+    /// On a real device the first camera use shows the system permission alert.
+    private func allowCameraIfAsked() {
+        addUIInterruptionMonitor(withDescription: "Camera") { alert in
+            for l in ["Allow", "OK"] where alert.buttons[l].exists { alert.buttons[l].tap(); return true }
+            return false
+        }
+    }
+
+    private func el(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
+
+    @discardableResult
+    private func wait(_ id: String, _ t: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let e = el(id)
+        XCTAssertTrue(e.waitForExistence(timeout: t), "\(id) did not appear", file: file, line: line)
+        return e
+    }
+
+    private func tap(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
+        let e = wait(id, file: file, line: line)
+        let p = NSPredicate(format: "hittable == true")
+        // The tap itself lets the interruption monitor answer a system alert first.
+        if XCTWaiter().wait(for: [expectation(for: p, evaluatedWith: e)], timeout: 8) != .completed {
+            XCTFail("\(id) is on screen but cannot be tapped: \(e.frame)", file: file, line: line)
+        }
+        e.tap()
+    }
+
+    private func gone(_ id: String, _ t: TimeInterval = 8, file: StaticString = #filePath, line: UInt = #line) {
+        let p = NSPredicate(format: "exists == false")
+        let r = XCTWaiter().wait(for: [expectation(for: p, evaluatedWith: el(id))], timeout: t)
+        XCTAssertEqual(r, .completed, "\(id) is still on screen", file: file, line: line)
+    }
+
+    private func assertTouchSize(_ ids: [String], min: CGFloat = 44, file: StaticString = #filePath, line: UInt = #line) {
+        for id in ids {
+            let f = wait(id, file: file, line: line).frame
+            XCTAssertGreaterThanOrEqual(f.width + 0.5, min, "\(id) is too narrow to tap: \(f)", file: file, line: line)
+            XCTAssertGreaterThanOrEqual(f.height + 0.5, min, "\(id) is too short to tap: \(f)", file: file, line: line)
+        }
+    }
+
+    private func label(_ id: String) -> String { el(id).label }
+
+    private func waitLabel(_ id: String, contains s: String, _ t: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line) {
+        let p = NSPredicate(format: "label CONTAINS %@", s)
+        let r = XCTWaiter().wait(for: [expectation(for: p, evaluatedWith: el(id))], timeout: t)
+        XCTAssertEqual(r, .completed, "\(id) label is “\(label(id))”, expected “\(s)”", file: file, line: line)
+    }
+
+    /// Camera → photo → corners → Next.
+    private func shootPage() {
+        tap("shutter")
+        wait("cornersDone", 20)
+        tap("cornersDone")
+    }
+
+    private func menuPick(_ menuID: String, _ item: String) {
+        tap(menuID)
+        let b = app.buttons[item].firstMatch
+        XCTAssertTrue(b.waitForExistence(timeout: 5), "menu item \(item) missing")
+        b.tap()
+        let menuGone = NSPredicate(format: "exists == false")
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: menuGone, evaluatedWith: b)], timeout: 5), .completed,
+                       "menu did not close after choosing \(item)")
+    }
+
+    // MARK: - Tests
+
+    /// X, Back and "?" on the camera all respond; every control is at least 44 pt.
+    func test1_CameraExitBackHelp() {
+        launch()
+        assertTouchSize(["tool.scan", "tool.id", "tool.photos", "tool.files", "tool.text"], min: 56)
+        assertTouchSize(["cameraButton"])
+
+        tap("tool.scan")
+        wait("shutter")
+        assertTouchSize(["back", "close", "help", "flash", "edgeMode", "shutter", "cameraImport"])
+
+        tap("help")
+        wait("helpDone")
+        tap("helpDone")
+        gone("helpDone")
+        wait("shutter")
+
+        tap("close")
+        gone("shutter")
+        wait("tool.scan")
+
+        tap("cameraButton")
+        wait("shutter")
+        tap("back")
+        gone("shutter")
+        wait("tool.scan")
+    }
+
+    /// Flash has three modes and remembers the choice.
+    func test2_FlashModes() {
+        launch()
+        tap("tool.scan")
+        waitLabel("flash", contains: "Off")
+        menuPick("flash", "On")
+        waitLabel("flash", contains: "On")
+        menuPick("flash", "Flash")
+        waitLabel("flash", contains: "Flash Flash")
+        tap("close")
+        gone("shutter")
+        tap("tool.scan")
+        waitLabel("flash", contains: "Flash Flash")   // remembered
+        menuPick("flash", "Off")
+        waitLabel("flash", contains: "Off")
+    }
+
+    /// Auto edges, two pages (Add Page, Back from the second camera), filters, rotate, save, view, text, delete.
+    func test3_MultiPageScanSaveViewDelete() {
+        launch()
+        tap("tool.scan")
+        waitLabel("edgeMode", contains: "Auto")
+        waitLabel("stepTitle", contains: "PAGE 1")
+        tap("shutter")
+        #if targetEnvironment(simulator)
+        waitLabel("cornersSubtitle", contains: "Drag a corner", 20)   // edges of the sample page were found
+        #else
+        wait("cornersSubtitle", 20)   // a real photo: whatever is in front of the camera
+        #endif
+        assertTouchSize(["back", "close", "cornersAuto", "cornersFull", "cornersDone"])
+        // Drag a corner a little (magnifier path) and put it back with Auto.
+        let canvas = wait("cornerCanvas")
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.2))
+            .press(forDuration: 0.1, thenDragTo: canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.25)))
+        tap("cornersAuto")
+        tap("cornersDone")
+
+        waitLabel("reviewTitle", contains: "1 Page", 20)
+        assertTouchSize(["close", "save", "addPage", "crop", "rotate", "deletePage"])
+
+        // Add Page, then Back returns to the pages without adding one.
+        tap("addPage")
+        waitLabel("stepTitle", contains: "PAGE 2")
+        wait("pagesButton")
+        tap("back")
+        waitLabel("reviewTitle", contains: "1 Page")
+
+        tap("addPage")
+        shootPage()
+        waitLabel("reviewTitle", contains: "2 Pages", 20)
+        waitLabel("pageIndicator", contains: "Page 2 of 2")
+
+        el("filter.Original").swipeLeft()
+        tap("filter.B&W")
+        tap("rotate")
+        // Re-crop the page and come back with Back.
+        tap("crop")
+        wait("cornersDone")
+        tap("back")
+        waitLabel("reviewTitle", contains: "2 Pages")
+
+        tap("save")
+        let field = wait("titleField")
+        field.tap()
+        field.press(forDuration: 1.0)
+        if app.menuItems["Select All"].waitForExistence(timeout: 2) { app.menuItems["Select All"].tap() }
+        field.typeText("Test Two Pages")
+        tap("confirmSave")
+        wait("toast", 20)
+        gone("reviewTitle")
+
+        let row = wait("scanRow", 10)
+        XCTAssertTrue(row.label.contains("2 pages"), "row says: \(row.label)")
+        row.tap()
+        waitLabel("viewerPageIndicator", contains: "Page 1 of 2")
+        app.swipeLeft()
+        waitLabel("viewerPageIndicator", contains: "Page 2 of 2")
+
+        tap("extractText")
+        #if targetEnvironment(simulator)
+        waitLabel("ocrText", contains: "Loupe", 60)
+        #else
+        wait("textDone", 10)
+        let readDone = NSPredicate(format: "exists == false")
+        _ = XCTWaiter().wait(for: [expectation(for: readDone, evaluatedWith: app.staticTexts["Reading text…"])], timeout: 60)
+        #endif
+        tap("textDone")
+
+        tap("deleteScan")
+        tap("confirmDeleteScan")
+        wait("emptyState")
+    }
+
+    /// Manual: whole photo, corners set by hand; Cancel asks before throwing pages away.
+    func test4_ManualEdgesAndDiscard() {
+        launch()
+        tap("tool.scan")
+        menuPick("edgeMode", "Manual")
+        waitLabel("edgeMode", contains: "Manual")
+        tap("shutter")
+        waitLabel("cornersSubtitle", contains: "Manual", 20)
+        tap("cornersFull")
+        tap("cornersDone")
+        waitLabel("reviewTitle", contains: "1 Page", 20)
+        tap("close")
+        tap("discardScan")
+        gone("reviewTitle")
+        wait("tool.scan")
+
+        // Retake: Back from the corners goes to the camera.
+        tap("tool.scan")
+        waitLabel("edgeMode", contains: "Manual")   // remembered
+        tap("shutter")
+        wait("cornersDone", 20)
+        tap("back")
+        wait("shutter")
+        menuPick("edgeMode", "Auto")
+        tap("close")
+        tap("discardScan")
+        wait("tool.scan")
+    }
+
+    /// ID card: front, back, one A4 page.
+    func test5_IDCard() {
+        launch()
+        tap("tool.id")
+        waitLabel("stepTitle", contains: "FRONT")
+        shootPage()
+        waitLabel("stepTitle", contains: "BACK", 20)
+        // Back returns to the front's corners.
+        tap("back")
+        wait("cornersDone")
+        tap("cornersDone")
+        waitLabel("stepTitle", contains: "BACK", 20)
+        shootPage()
+        waitLabel("reviewTitle", contains: "1 Page", 20)
+        tap("save")
+        tap("confirmSave")
+        let row = wait("scanRow", 20)
+        XCTAssertTrue(row.label.contains("ID Card"), "row says: \(row.label)")
+    }
+
+    /// Import photos and a PDF (sample files stand in for the system pickers), text from photos, search.
+    func test6_ImportsTextAndSearch() {
+        launch(["-testImport"])
+        tap("tool.photos")
+        waitLabel("reviewTitle", contains: "2 Pages", 30)
+        tap("close")
+        tap("discardScan")
+
+        tap("tool.files")
+        waitLabel("reviewTitle", contains: "3 Pages", 30)
+        tap("save")
+        tap("confirmSave")
+        let row = wait("scanRow", 20)
+        XCTAssertTrue(row.label.contains("3 pages"), "row says: \(row.label)")
+
+        tap("tool.text")
+        waitLabel("ocrText", contains: "Loupe", 60)
+        tap("textDone")
+
+        // Search by recognized text (filled in the background after saving).
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("sample page 3")
+        wait("scanRow", 60)
+        search.typeText("zzzz")
+        wait("emptyState")
+    }
+}

@@ -132,8 +132,11 @@ final class CameraController: NSObject, AVCapturePhotoCaptureDelegate, AVCapture
     }
 
     var hasTorch: Bool { device?.hasTorch ?? false }
+    /// Last torch state asked for (readable in tests and on the simulator).
+    private(set) var torchOn = false
 
     func setTorch(_ on: Bool) {
+        torchOn = on
         sessionQueue.async {
             guard let dev = self.device, dev.hasTorch, (try? dev.lockForConfiguration()) != nil else { return }
             if on { try? dev.setTorchModeOn(level: 0.6) } else { dev.torchMode = .off }
@@ -141,8 +144,12 @@ final class CameraController: NSObject, AVCapturePhotoCaptureDelegate, AVCapture
         }
     }
 
-    func capturePhoto() async -> Data? {
-        await withCheckedContinuation { cont in
+    /// Takes a full-resolution photo. `flash`: fire the flash for this shot (if the camera has one).
+    func capturePhoto(flash: Bool = false) async -> Data? {
+        #if targetEnvironment(simulator)
+        return SimulatorCamera.photo()
+        #else
+        return await withCheckedContinuation { cont in
             sessionQueue.async {
                 self.photoContinuation = cont
                 let settings: AVCapturePhotoSettings
@@ -153,9 +160,11 @@ final class CameraController: NSObject, AVCapturePhotoCaptureDelegate, AVCapture
                 }
                 settings.maxPhotoDimensions = self.photoOutput.maxPhotoDimensions
                 settings.photoQualityPrioritization = .quality
+                if flash && self.photoOutput.supportedFlashModes.contains(.on) { settings.flashMode = .on }
                 self.photoOutput.capturePhoto(with: settings, delegate: self)
             }
         }
+        #endif
     }
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {

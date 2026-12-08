@@ -55,18 +55,6 @@ enum ScanCategory: String, CaseIterable, Codable, Identifiable {
         case .other: return "folder.fill"
         }
     }
-    var color: Color {
-        switch self {
-        case .document: return .blue
-        case .receipt: return .orange
-        case .idCard: return .purple
-        case .note: return .yellow
-        case .book: return .brown
-        case .certificate: return .pink
-        case .photo: return .teal
-        case .other: return .gray
-        }
-    }
 }
 
 // MARK: - Filters
@@ -146,13 +134,41 @@ enum ScanFilter: String, CaseIterable, Identifiable {
 
 enum CameraPurpose: Hashable { case page, idFront, idBack }
 
-enum ScanKind: String { case quick, detail, idCard }
+enum ScanKind: String { case scan, idCard }
 
-enum Step: Hashable {
-    case camera(CameraPurpose), corners(CameraPurpose), shots, stitching, compare, edit, viewer(UUID)
+enum FlashMode: String, CaseIterable, Identifiable {
+    case off = "Off", on = "On", flash = "Flash"
+    var id: String { rawValue }
+    var icon: String {
+        switch self {
+        case .off: return "bolt.slash.fill"
+        case .on: return "flashlight.on.fill"
+        case .flash: return "bolt.fill"
+        }
+    }
+    var detail: String {
+        switch self {
+        case .off: return "No light"
+        case .on: return "Light stays on"
+        case .flash: return "Flash when the photo is taken"
+        }
+    }
 }
 
-/// One captured photo with its (editable) page corners.
+enum EdgeMode: String, CaseIterable, Identifiable {
+    case auto = "Auto", manual = "Manual"
+    var id: String { rawValue }
+    var detail: String {
+        self == .auto ? "Find the page edges automatically" : "Take the whole photo, then set the corners yourself"
+    }
+}
+
+/// Where the corner editor writes to.
+enum CornerTarget: Hashable { case new(CameraPurpose), page(UUID) }
+
+enum FlowStep: Hashable { case camera(CameraPurpose), corners(CornerTarget), review }
+
+/// One photo with its (editable) page corners.
 struct Capture {
     var photo: CIImage
     var preview: CGImage
@@ -162,15 +178,19 @@ struct Capture {
     var full: [CGPoint] {
         [CGPoint(x: 0, y: 0), CGPoint(x: size.width, y: 0), CGPoint(x: size.width, y: size.height), CGPoint(x: 0, y: size.height)]
     }
+    /// Starting outline for manual mode: whole photo, slightly inset so the handles are easy to grab.
+    var inset: [CGPoint] {
+        let dx = size.width * 0.06, dy = size.height * 0.06
+        return [CGPoint(x: dx, y: dy), CGPoint(x: size.width - dx, y: dy),
+                CGPoint(x: size.width - dx, y: size.height - dy), CGPoint(x: dx, y: size.height - dy)]
+    }
 }
 
-enum ShotStatus: Equatable { case todo, placing, done, failed }
-
-struct ShotLive {
-    var located = false
-    var quad: [CGPoint] = []          // live frame on the page, normalized
-    var hint = "Point at the highlighted part"
-    var hintIcon = "viewfinder"
-    var aligned = false
-    var fps = 0.0
+/// A page of the document being made.
+struct ScanPage: Identifiable {
+    let id = UUID()
+    var capture: Capture?          // nil for pages that cannot be re-cropped (ID card sheet)
+    var flat: CGImage              // flattened page, no filter
+    var filter: ScanFilter = .enhance
+    var turns = 0                  // quarter turns counter-clockwise
 }

@@ -1,0 +1,122 @@
+import SwiftUI
+
+/// A saved scan: its pages, share as PDF or images, extract text, rename, delete.
+struct ViewerView: View {
+    let scan: SavedScan
+    let store: ScanStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var page = 0
+    @State private var showText = false
+    @State private var confirmDelete = false
+    @State private var renaming = false
+    @State private var newTitle = ""
+
+    var current: SavedScan { store.scans.first { $0.id == scan.id } ?? scan }
+
+    var body: some View {
+        let urls = store.pageURLs(current)
+        VStack(spacing: 0) {
+            TabView(selection: $page) {
+                ForEach(Array(urls.enumerated()), id: \.offset) { i, url in
+                    ZoomableImage(url: url).tag(i)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            Text("Page \(page + 1) of \(urls.count)")
+                .font(.footnote).foregroundStyle(.secondary)
+                .padding(.vertical, 8)
+                .accessibilityIdentifier("viewerPageIndicator")
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle(current.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Button { newTitle = current.title; renaming = true } label: { Label("Rename", systemImage: "pencil") }
+                    Picker(selection: Binding(get: { current.category },
+                                              set: { store.update(current, title: current.title, category: $0) })) {
+                        ForEach(ScanCategory.allCases) { c in Label(c.rawValue, systemImage: c.icon).tag(c) }
+                    } label: { Label("Category", systemImage: "folder") }
+                    .pickerStyle(.menu)
+                    ShareLink(items: urls) { Label("Share Images", systemImage: "photo.on.rectangle") }
+                    Divider()
+                    Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityIdentifier("viewerMore")
+            }
+            ToolbarItemGroup(placement: .bottomBar) {
+                ShareLink(item: store.pdfURL(current)) {
+                    Label("Share PDF", systemImage: "square.and.arrow.up")
+                }
+                .accessibilityIdentifier("sharePDF")
+                Spacer()
+                Button { showText = true } label: { Label("Extract Text", systemImage: "text.viewfinder") }
+                    .accessibilityIdentifier("extractText")
+                Spacer()
+                Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
+                    .accessibilityIdentifier("deleteScan")
+            }
+        }
+        .sheet(isPresented: $showText) {
+            TextSheet(title: current.title) { await store.recognizeText(current) }
+        }
+        .confirmationDialog("Delete “\(current.title)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete Scan", role: .destructive) {
+                store.delete(current)
+                dismiss()
+            }
+            .accessibilityIdentifier("confirmDeleteScan")
+        } message: { Text("The PDF and images are removed from this iPhone.") }
+        .alert("Rename", isPresented: $renaming) {
+            TextField("Name", text: $newTitle)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") { store.update(current, title: newTitle, category: current.category) }
+        }
+    }
+}
+
+/// Pinch to zoom, double-tap to zoom in or reset.
+struct ZoomableImage: View {
+    let url: URL
+    @State private var image: UIImage?
+    @State private var scale: CGFloat = 1
+    @State private var base: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var baseOffset: CGSize = .zero
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFit()
+                    .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+                    .scaleEffect(scale)
+                    .offset(offset)
+                    .gesture(MagnifyGesture()
+                        .onChanged { scale = max(1, min(6, base * $0.magnification)) }
+                        .onEnded { _ in base = scale; if scale == 1 { offset = .zero; baseOffset = .zero } })
+                    .simultaneousGesture(scale > 1 ? DragGesture()
+                        .onChanged { offset = CGSize(width: baseOffset.width + $0.translation.width, height: baseOffset.height + $0.translation.height) }
+                        .onEnded { _ in baseOffset = offset } : nil)
+                    .onTapGesture(count: 2) {
+                        withAnimation(.spring(duration: 0.3)) {
+                            if scale > 1 { scale = 1; offset = .zero; baseOffset = .zero } else { scale = 2.5 }
+                            base = scale
+                        }
+                    }
+                    .accessibilityIdentifier("viewerPage")
+            } else {
+                ProgressView()
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+        .task {
+            let path = url.path
+            image = await Task.detached { UIImage(contentsOfFile: path)?.preparingForDisplay() }.value
+        }
+    }
+}
