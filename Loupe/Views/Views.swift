@@ -2,18 +2,45 @@ import SwiftUI
 
 struct RootView: View {
     @State private var model = ScanModel()
+    @State private var store = ScanStore()
+    @State private var confirmCancel = false
 
     var body: some View {
         ZStack {
-            switch model.step {
-            case .setup: SetupView(model: model)
-            case .overview: OverviewCaptureView(model: model)
-            case .corners: CornerEditorView(model: model)
-            case .overviewReview: OverviewReviewView(model: model)
-            case .sweep: SweepView(model: model)
-            case .stitching: StitchingView(model: model)
-            case .result: ResultView(model: model)
+            HomeView(model: model, store: store)
+            if let step = model.current {
+                stepView(step)
+                    .transition(.move(edge: .trailing))
+                    .zIndex(1)
             }
+            if let t = model.toast {
+                VStack {
+                    Spacer()
+                    Text(t).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 18).padding(.vertical, 12)
+                        .glass(Capsule(), tint: Brand.teal.opacity(0.8))
+                        .padding(.bottom, 120)
+                }
+                .transition(.opacity)
+                .zIndex(2)
+                .task(id: t) {
+                    try? await Task.sleep(for: .seconds(2.6))
+                    model.toast = nil
+                }
+            }
+        }
+        .animation(.spring(duration: 0.35), value: model.path)
+        .animation(.easeInOut, value: model.toast)
+        #if DEBUG
+        .onAppear {
+            if ProcessInfo.processInfo.arguments.contains("-demoEdit") { model.openEditor(source: DebugDemo.page()) }
+        }
+        #endif
+        .confirmationDialog("Cancel this scan?", isPresented: $confirmCancel, titleVisibility: .visible) {
+            Button("Discard scan", role: .destructive) { model.cancelAll() }
+            Button("Keep scanning", role: .cancel) {}
+        } message: {
+            Text("Photos taken in this scan will be removed.")
         }
         .alert("Loupe", isPresented: Binding(get: { model.errorText != nil }, set: { if !$0 { model.errorText = nil } })) {
             Button("OK", role: .cancel) {}
@@ -21,295 +48,360 @@ struct RootView: View {
             Text(model.errorText ?? "")
         }
     }
+
+    @ViewBuilder
+    private func stepView(_ step: Step) -> some View {
+        let cancel = { confirmCancel = true }
+        switch step {
+        case .camera(let p): PageCameraView(model: model, purpose: p, onCancel: cancel)
+        case .corners(let p): CornerEditorView(model: model, purpose: p, onCancel: cancel)
+        case .shots: ShotsView(model: model, onCancel: cancel)
+        case .stitching: StitchingView(model: model, onCancel: cancel)
+        case .compare: CompareView(model: model, onCancel: cancel)
+        case .edit: EditView(model: model, store: store, onCancel: cancel)
+        case .viewer(let id): ScanViewer(model: model, store: store, id: id)
+        }
+    }
 }
 
-// MARK: - Setup
+// MARK: - Home
 
-struct SetupView: View {
+struct HomeView: View {
     @Bindable var model: ScanModel
-    @State private var showIntro = false
+    let store: ScanStore
+    @State private var categoryFilter: ScanCategory? = nil
+    @State private var showDetailSetup = false
+    @State private var showCustomPaper = false
 
+    var filtered: [SavedScan] {
+        store.scans.filter { categoryFilter == nil || $0.category == categoryFilter }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                header
+                VStack(spacing: 12) {
+                    ModeCard(title: "Quick Scan", subtitle: "One photo · auto edges · filters",
+                             icon: "doc.viewfinder.fill", gradient: Brand.cool) {
+                        Task { await model.start(.quick) }
+                    }
+                    ModeCard(title: "Detail Scan", subtitle: "\(model.shotCols * model.shotRows) close photos, stitched · up to \(Int(model.targetDPI)) dpi",
+                             icon: "square.grid.2x2.fill", gradient: Brand.violet) {
+                        showDetailSetup = true
+                    }
+                    ModeCard(title: "ID Card", subtitle: "Front + back on one page, real size",
+                             icon: "person.text.rectangle.fill", gradient: Brand.warm) {
+                        Task { await model.start(.idCard) }
+                    }
+                }
+                .padding(.horizontal)
+
+                paperRow.padding(.horizontal)
+
+                library
+            }
+            .padding(.bottom, 40)
+        }
+        .background(Color(.systemGroupedBackground))
+        .ignoresSafeArea(edges: .top)
+        .sheet(isPresented: $showDetailSetup) {
+            DetailSetupSheet(model: model) {
+                showDetailSetup = false
+                Task { await model.start(.detail) }
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showCustomPaper) { CustomPaperSheet(model: model) }
+    }
+
+    private var header: some View {
+        ZStack(alignment: .bottomLeading) {
+            Brand.gradient
+                .overlay(
+                    Circle().fill(.white.opacity(0.12)).frame(width: 260).offset(x: 180, y: -60), alignment: .topLeading)
+                .overlay(
+                    Circle().fill(Brand.pink.opacity(0.35)).frame(width: 180).blur(radius: 30).offset(x: -40, y: 40), alignment: .bottomLeading)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass.circle.fill").font(.system(size: 34))
+                    Text("Loupe").font(.system(size: 38, weight: .heavy, design: .rounded))
+                }
+                Text("Scan sharper than a photo. Offline, private.")
+                    .font(.subheadline).opacity(0.9)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 22)
+        }
+        .frame(height: 210)
+        .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 32, bottomTrailingRadius: 32))
+    }
+
+    private var paperRow: some View {
+        HStack {
+            Label("Paper", systemImage: "doc.plaintext").font(.subheadline.weight(.semibold))
+            Spacer()
+            Menu {
+                ForEach(model.allPapers) { p in
+                    Button(p.label) { model.paper = p }
+                }
+                Divider()
+                Button("Custom size…", systemImage: "plus") { showCustomPaper = true }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(model.paper.isAuto ? "Auto" : model.paper.name)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption)
+                }
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(Brand.blue.opacity(0.12), in: Capsule())
+                .foregroundStyle(Brand.blue)
+            }
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private var library: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("My scans").font(.title2.bold()).padding(.horizontal)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    CategoryChip(title: "All", icon: "square.stack.fill", color: Brand.blue,
+                                 count: store.scans.count, selected: categoryFilter == nil) { categoryFilter = nil }
+                    ForEach(ScanCategory.allCases) { c in
+                        CategoryChip(title: c.rawValue, icon: c.icon, color: c.color,
+                                     count: store.scans.filter { $0.category == c }.count,
+                                     selected: categoryFilter == c) { categoryFilter = c }
+                    }
+                }
+                .padding(.horizontal)
+            }
+            if filtered.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "tray").font(.largeTitle).foregroundStyle(.secondary)
+                    Text(store.scans.isEmpty ? "No scans yet. Start with Quick Scan." : "Nothing in this category yet.")
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity).padding(.vertical, 30)
+            } else {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    ForEach(filtered) { s in
+                        ScanTile(scan: s, thumb: store.thumbURL(s))
+                            .onTapGesture { model.push(.viewer(s.id)) }
+                    }
+                }
+                .padding(.horizontal)
+            }
+        }
+    }
+}
+
+struct ModeCard: View {
+    let title: String, subtitle: String, icon: String
+    let gradient: LinearGradient
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: icon).font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 54, height: 54)
+                    .background(gradient, in: RoundedRectangle(cornerRadius: 16))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.headline)
+                    Text(subtitle).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+            }
+            .padding(14)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+            .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct CategoryChip: View {
+    let title: String, icon: String, color: Color
+    var count: Int = 0
+    let selected: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.caption)
+                Text(title).font(.subheadline.weight(.semibold))
+                if count > 0 { Text("\(count)").font(.caption2.bold()).opacity(0.7) }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .foregroundStyle(selected ? .white : color)
+            .background(selected ? AnyShapeStyle(color) : AnyShapeStyle(color.opacity(0.13)), in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct ScanTile: View {
+    let scan: SavedScan
+    let thumb: URL
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .topTrailing) {
+                if let ui = UIImage(contentsOfFile: thumb.path) {
+                    Image(uiImage: ui).resizable().scaledToFill()
+                        .frame(height: 170).frame(maxWidth: .infinity).clipped()
+                } else {
+                    Rectangle().fill(.gray.opacity(0.2)).frame(height: 170)
+                }
+                Image(systemName: scan.category.icon).font(.caption.bold()).foregroundStyle(.white)
+                    .padding(6).background(scan.category.color, in: Circle()).padding(6)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            Text(scan.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+            Text("\(scan.date.formatted(date: .abbreviated, time: .shortened)) · \(scan.dpi) dpi")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+        .padding(8)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
+    }
+}
+
+struct DetailSetupSheet: View {
+    @Bindable var model: ScanModel
+    let onStart: () -> Void
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Sweep Scan").font(.largeTitle.bold())
-                        Text("A flatbed scanner made of your hand: one far photo for the shape, then close-up sweeps for the detail.")
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 4)
-                    Button { showIntro = true } label: {
-                        Label("How it works", systemImage: "questionmark.circle")
-                    }
+                    Text("First one photo of the whole page, then \(model.shotCols * model.shotRows) close-ups. Loupe shows you where each close-up goes and takes it automatically when you are in place.")
+                        .font(.subheadline).foregroundStyle(.secondary)
                 }
-                Section("Mode") {
-                    Picker("Mode", selection: $model.mode) {
-                        ForEach(ScanMode.allCases) { Text($0.rawValue).tag($0) }
+                Section("Close-up photos") {
+                    Picker("Grid", selection: Binding(get: { "\(model.shotCols)x\(model.shotRows)" }, set: { v in
+                        let p = v.split(separator: "x").compactMap { Int($0) }
+                        model.shotCols = p[0]; model.shotRows = p[1]
+                    })) {
+                        Text("4 (2×2)").tag("2x2")
+                        Text("6 (2×3)").tag("2x3")
+                        Text("9 (3×3)").tag("3x3")
                     }
                     .pickerStyle(.segmented)
-                    Text(model.mode.subtitle).font(.footnote).foregroundStyle(.secondary)
+                    Toggle("Macro lens (paper texture)", isOn: $model.macro)
+                    Toggle("Take photos automatically", isOn: $model.autoCapture)
                 }
                 Section("Paper") {
-                    Picker("Paper size", selection: $model.paper) {
-                        ForEach(PaperSize.allCases) { Text($0.rawValue).tag($0) }
+                    Picker("Paper", selection: $model.paper) {
+                        ForEach(model.allPapers) { Text($0.label).tag($0) }
                     }
-                    LabeledContent("Output", value: "\(Int(model.canvasDPI)) dpi · \(Int(model.canvasSize.width))×\(Int(model.canvasSize.height)) px")
-                    if model.canvasDPI < model.mode.targetDPI {
-                        Text("Capped at 60 MP for this prototype. Use a smaller paper size for full \(Int(model.mode.targetDPI)) dpi.")
-                            .font(.footnote).foregroundStyle(.orange)
-                    }
+                    LabeledContent("Output", value: "up to \(Int(model.canvasDPI)) dpi")
                 }
                 Section {
-                    Button {
-                        Task { await model.startOverview() }
-                    } label: {
-                        Label("Start scan", systemImage: "camera.viewfinder").font(.headline)
-                    }
-                    if !model.cameraAllowed {
-                        Text("Camera access is off. Turn it on in Settings › Loupe.").foregroundStyle(.red)
-                    }
+                    PrimaryButton(title: "Start Detail Scan", icon: "camera.fill", action: onStart)
+                        .listRowBackground(Color.clear)
                 }
             }
-            .navigationTitle("Loupe")
-            .sheet(isPresented: $showIntro) { IntroSheet() }
-            .onAppear {
-                if !UserDefaults.standard.bool(forKey: "introSeen") {
-                    showIntro = true
-                    UserDefaults.standard.set(true, forKey: "introSeen")
-                }
-            }
+            .navigationTitle("Detail Scan")
+            .navigationBarTitleDisplayMode(.inline)
         }
     }
 }
 
-/// Placeholder for the animated intro (Lottie/Rive later).
-struct IntroSheet: View {
+struct CustomPaperSheet: View {
+    @Bindable var model: ScanModel
     @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var w = 210.0
+    @State private var h = 297.0
     var body: some View {
         NavigationStack {
-            List {
-                IntroRow(n: 1, icon: "viewfinder", title: "Overview photo",
-                         text: "Hold the phone ~40 cm above the page, whole page in view, and take one photo. This is the map of the page.")
-                IntroRow(n: 2, icon: "arrow.down.right.and.arrow.up.left", title: "Come closer",
-                         text: "Start the sweep with the whole page in view, then move slowly closer until the dpi turns green.")
-                IntroRow(n: 3, icon: "arrow.left.and.right", title: "Sweep line by line",
-                         text: "Move slowly left-right, row by row, like a scanner. The map fills in green. Keep the phone flat; use the light if your shadow falls on the page.")
-                IntroRow(n: 4, icon: "square.on.square", title: "Compare",
-                         text: "Loupe stitches the close-ups onto the overview and shows them side by side with the single photo.")
+            Form {
+                TextField("Name (optional)", text: $name)
+                HStack { Text("Width"); Spacer(); TextField("mm", value: $w, format: .number).keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 90); Text("mm") }
+                HStack { Text("Height"); Spacer(); TextField("mm", value: $h, format: .number).keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 90); Text("mm") }
             }
-            .navigationTitle("How Sweep Scan works")
-            .toolbar { Button("Got it") { dismiss() } }
+            .navigationTitle("Custom paper size")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Add") { model.addCustomPaper(name: name, w: w, h: h); dismiss() }
+                        .disabled(w < 10 || h < 10 || w > 1500 || h > 1500)
+                }
+            }
         }
+        .presentationDetents([.medium])
     }
 }
 
-struct IntroRow: View {
-    let n: Int, icon: String, title: String, text: String
-    var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(systemName: icon).font(.title2).frame(width: 34).foregroundStyle(.tint)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("\(n). \(title)").font(.headline)
-                Text(text).font(.subheadline).foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 6)
-    }
-}
+// MARK: - Page camera
 
-// MARK: - Overview
-
-struct OverviewCaptureView: View {
+struct PageCameraView: View {
     @Bindable var model: ScanModel
+    let purpose: CameraPurpose
+    let onCancel: () -> Void
+    @State private var torch = false
+    @State private var showIntro = false
+
+    var title: String {
+        switch purpose {
+        case .page: return model.kind == .detail ? "Detail Scan · 1" : "Quick Scan"
+        case .idFront: return "ID card · front"
+        case .idBack: return "ID card · back"
+        }
+    }
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             CameraPreview(session: model.camera.session).ignoresSafeArea()
             LiveQuadOverlay(quad: model.liveQuad, aspect: model.liveFrameAspect).ignoresSafeArea()
-            VStack {
-                HintBanner(text: model.liveQuad == nil
-                           ? "Step 1 · Whole page in view, phone flat above it"
-                           : "Page found · take the photo",
-                           color: model.liveQuad == nil ? .blue : .green)
-                Spacer()
-                Text(model.cameraInfo).font(.caption2).foregroundStyle(.white.opacity(0.7))
+            if model.flash { Color.white.ignoresSafeArea().transition(.opacity) }
+            VStack(spacing: 12) {
+                TopBar(title: title, subtitle: model.kind == .detail ? "Whole page first" : nil,
+                       onBack: { model.back() }, onCancel: onCancel)
+                HintPill(text: model.liveQuad == nil
+                         ? (purpose == .page ? "Fit the whole page in view" : "Fit the card in view")
+                         : "Found · take the photo",
+                         icon: model.liveQuad == nil ? "viewfinder" : "checkmark.circle.fill",
+                         color: model.liveQuad == nil ? Brand.blue : Brand.teal)
                 HStack {
-                    Button("Cancel") { model.reset() }.foregroundStyle(.white)
                     Spacer()
-                    Button {
-                        Task { await model.captureOverview() }
-                    } label: {
-                        Circle().fill(.white).frame(width: 74, height: 74)
-                            .overlay(Circle().stroke(.black.opacity(0.3), lineWidth: 3).padding(5))
-                    }
-                    .disabled(model.busy)
-                    Spacer()
-                    Color.clear.frame(width: 60, height: 1)
+                    GlassIconButton(icon: "questionmark") { showIntro = true }
                 }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 20)
-            }
-            if model.busy { ProgressView().tint(.white).scaleEffect(1.5) }
-        }
-    }
-}
-
-struct OverviewReviewView: View {
-    @Bindable var model: ScanModel
-
-    var body: some View {
-        VStack(spacing: 16) {
-            Text("Overview").font(.title2.bold()).padding(.top)
-            if let img = model.overviewImage {
-                Image(decorative: img, scale: 1).resizable().scaledToFit()
-                    .border(.secondary)
-                    .padding(.horizontal)
-            }
-            if !model.overviewFound {
-                Text("Page edges were not found automatically. Check the corners, or retake on a darker background.")
-                    .font(.footnote).foregroundStyle(.orange).padding(.horizontal)
-            }
-            Text("Single photo: \(Int(model.singleDPI)) dpi · target \(Int(model.mode.targetDPI)) dpi")
-                .font(.subheadline).foregroundStyle(.secondary)
-            HStack {
-                Button("Retake") { model.retakeOverview() }.buttonStyle(.bordered)
-                Button("Edit corners") { model.editCorners() }.buttonStyle(.bordered)
-                Button("Start sweep") { Task { await model.startSweep() } }.buttonStyle(.borderedProminent)
-            }
-            .padding(.bottom)
-        }
-    }
-}
-
-// MARK: - Sweep
-
-struct SweepView: View {
-    @Bindable var model: ScanModel
-
-    var hintText: String {
-        switch model.live.hint {
-        case .findPage: return "Show the whole page first, then come closer slowly"
-        case .comeCloser: return "Come closer"
-        case .slowDown: return "Slower"
-        case .holdSteady: return "Hold steady, focusing…"
-        case .lost: return "Lost track. Move back a bit over an area you already scanned"
-        case .good: return "Good. Sweep slowly, row by row"
-        case .done: return "Page covered. Tap Done"
-        }
-    }
-
-    var hintColor: Color {
-        switch model.live.hint {
-        case .good, .done: return .green
-        case .lost: return .red
-        case .findPage: return .blue
-        default: return .orange
-        }
-    }
-
-    var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            CameraPreview(session: model.camera.session).ignoresSafeArea()
-            VStack(spacing: 10) {
-                HintBanner(text: hintText, color: hintColor)
-                HStack(alignment: .top) {
-                    CoverageMap(live: model.live, aspect: model.canvasSize.width / model.canvasSize.height,
-                                overview: model.overviewImage)
-                        .frame(width: 120)
-                    Spacer()
-                    VStack(alignment: .trailing, spacing: 4) {
-                        Stat(label: "dpi", value: model.live.dpi > 0 ? "\(Int(model.live.dpi))" : "–",
-                             good: model.live.dpi >= 0.85 * model.mode.targetDPI)
-                        Stat(label: "covered", value: "\(Int(model.live.coverage * 100))%", good: model.live.coverage > 0.9)
-                        Stat(label: "frames", value: "\(model.live.keyframes)", good: true)
-                        Text("\(Int(model.live.fps)) fps").font(.caption2).foregroundStyle(.white.opacity(0.6))
-                    }
-                }
-                .padding(.horizontal)
+                .padding(.horizontal, 14)
                 Spacer()
                 HStack {
-                    Button("Cancel") { model.cancelSweep() }.foregroundStyle(.white)
-                    Spacer()
-                    Button {
-                        model.toggleTorch()
-                    } label: {
-                        Image(systemName: model.torchOn ? "flashlight.on.fill" : "flashlight.off.fill")
-                            .font(.title2).foregroundStyle(.white)
-                            .padding(14).background(.white.opacity(0.15), in: Circle())
+                    GlassIconButton(icon: torch ? "flashlight.on.fill" : "flashlight.off.fill",
+                                    tint: torch ? .yellow.opacity(0.6) : nil) {
+                        torch.toggle(); model.camera.setTorch(torch)
                     }
                     Spacer()
-                    Button("Done") { Task { await model.finishSweep() } }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(model.live.keyframes == 0)
+                    ShutterButton(disabled: model.busy) { Task { await model.capturePage() } }
+                    Spacer()
+                    Text(model.kind == .idCard ? "ID" : (model.paper.isAuto ? "Auto" : model.paper.name))
+                        .font(.caption.bold()).foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .glass(Circle())
                 }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 20)
+                .padding(.horizontal, 28).padding(.vertical, 14)
+                .glass(RoundedRectangle(cornerRadius: 34))
+                .padding(.horizontal, 12).padding(.bottom, 6)
+            }
+            if model.busy { ProgressView().tint(.white).scaleEffect(1.6) }
+        }
+        .animation(.easeOut(duration: 0.12), value: model.flash)
+        .sheet(isPresented: $showIntro) { IntroSheet(kind: model.kind) }
+        .onAppear {
+            // First time in each mode: show its intro card.
+            let key = "intro-\(model.kind.rawValue)"
+            if purpose != .idBack && !UserDefaults.standard.bool(forKey: key) {
+                UserDefaults.standard.set(true, forKey: key)
+                showIntro = true
             }
         }
-    }
-}
-
-struct Stat: View {
-    let label: String, value: String, good: Bool
-    var body: some View {
-        HStack(spacing: 4) {
-            Text(value).font(.headline.monospacedDigit())
-            Text(label).font(.caption)
-        }
-        .foregroundStyle(good ? .green : .white)
-        .padding(.horizontal, 8).padding(.vertical, 4)
-        .background(.black.opacity(0.5), in: Capsule())
-    }
-}
-
-struct HintBanner: View {
-    let text: String, color: Color
-    var body: some View {
-        Text(text)
-            .font(.headline)
-            .multilineTextAlignment(.center)
-            .foregroundStyle(.white)
-            .padding(.horizontal, 16).padding(.vertical, 10)
-            .background(color.opacity(0.85), in: RoundedRectangle(cornerRadius: 14))
-            .padding(.horizontal)
-            .padding(.top, 8)
-            .animation(.easeInOut(duration: 0.2), value: text)
-    }
-}
-
-/// Mini map of the page: green where close-ups were captured, white outline = current view.
-struct CoverageMap: View {
-    let live: SweepLive
-    let aspect: CGFloat
-    let overview: CGImage?
-
-    var body: some View {
-        Canvas { ctx, size in
-            if let ov = overview {
-                ctx.opacity = 0.55
-                ctx.draw(Image(decorative: ov, scale: 1).resizable(), in: CGRect(origin: .zero, size: size))
-                ctx.opacity = 1
-            }
-            let cw = size.width / CGFloat(live.gridW), ch = size.height / CGFloat(live.gridH)
-            for (i, l) in live.levels.enumerated() where l > 0 {
-                let r = CGRect(x: CGFloat(i % live.gridW) * cw, y: CGFloat(i / live.gridW) * ch, width: cw + 0.5, height: ch + 0.5)
-                ctx.fill(Path(r), with: .color((l >= 1 ? Color.green : Color.yellow).opacity(0.55)))
-            }
-            if live.quad.count == 4 {
-                var p = Path()
-                p.move(to: CGPoint(x: live.quad[0].x * size.width, y: live.quad[0].y * size.height))
-                for q in live.quad.dropFirst() { p.addLine(to: CGPoint(x: q.x * size.width, y: q.y * size.height)) }
-                p.closeSubpath()
-                ctx.stroke(p, with: .color(.white), lineWidth: 2)
-            }
-        }
-        .aspectRatio(aspect, contentMode: .fit)
-        .background(Color.black.opacity(0.4))
-        .border(Color.white.opacity(0.6))
-        .clipped()
     }
 }
 
@@ -317,12 +409,108 @@ struct CoverageMap: View {
 
 struct StitchingView: View {
     @Bindable var model: ScanModel
+    let onCancel: () -> Void
     var body: some View {
-        VStack(spacing: 16) {
-            ProgressView(value: model.stitchProgress)
-                .frame(width: 220)
-            Text("Stitching \(model.live.keyframes) close-ups onto the overview…")
-                .foregroundStyle(.secondary)
+        ZStack {
+            Brand.gradient.ignoresSafeArea()
+            VStack {
+                TopBar(title: "Stitching", onBack: { model.back() }, onCancel: onCancel)
+                Spacer()
+                VStack(spacing: 18) {
+                    ZStack {
+                        Circle().stroke(.white.opacity(0.25), lineWidth: 10)
+                        Circle().trim(from: 0, to: max(0.03, model.stitchProgress))
+                            .stroke(.white, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .animation(.easeInOut, value: model.stitchProgress)
+                        Image(systemName: "square.grid.2x2.fill").font(.system(size: 40)).foregroundStyle(.white)
+                    }
+                    .frame(width: 130, height: 130)
+                    Text("Putting \(model.shotsDone) close-ups together…").font(.headline).foregroundStyle(.white)
+                }
+                Spacer()
+            }
         }
+    }
+}
+
+// MARK: - Saved scan viewer
+
+struct ScanViewer: View {
+    @Bindable var model: ScanModel
+    let store: ScanStore
+    let id: UUID
+    @State private var confirmDelete = false
+    @State private var title = ""
+    @State private var category: ScanCategory = .document
+
+    var body: some View {
+        if let s = store.scans.first(where: { $0.id == id }) {
+            ZStack {
+                Color(.systemGroupedBackground).ignoresSafeArea()
+                VStack(spacing: 12) {
+                    TopBar(title: s.category.rawValue, onBack: { model.back() }, onCancel: { model.cancelAll() }, dark: false)
+                    if let ui = UIImage(contentsOfFile: store.imageURL(s).path) {
+                        ZoomableImage(image: ui)
+                            .clipShape(RoundedRectangle(cornerRadius: 16))
+                            .padding(.horizontal)
+                    }
+                    VStack(spacing: 10) {
+                        TextField("Title", text: $title, onCommit: { store.rename(s, title: title, category: category) })
+                            .font(.headline)
+                            .padding(10).background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack {
+                                ForEach(ScanCategory.allCases) { c in
+                                    CategoryChip(title: c.rawValue, icon: c.icon, color: c.color, selected: category == c) {
+                                        category = c
+                                        store.rename(s, title: title, category: c)
+                                    }
+                                }
+                            }
+                        }
+                        HStack(spacing: 10) {
+                            ShareLink(item: store.pdfURL(s)) { Label("PDF", systemImage: "doc.richtext").frame(maxWidth: .infinity) }
+                                .buttonStyle(.borderedProminent).tint(Brand.blue)
+                            ShareLink(item: store.imageURL(s)) { Label("JPEG", systemImage: "photo").frame(maxWidth: .infinity) }
+                                .buttonStyle(.borderedProminent).tint(Brand.teal)
+                            Button(role: .destructive) { confirmDelete = true } label: { Image(systemName: "trash") }
+                                .buttonStyle(.bordered)
+                        }
+                        Text("\(s.widthPx)×\(s.heightPx) px · \(s.dpi) dpi · \(s.paper)").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal)
+                    .padding(.bottom, 8)
+                }
+            }
+            .onAppear { title = s.title; category = s.category }
+            .confirmationDialog("Delete this scan?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Delete", role: .destructive) { store.delete(s); model.back() }
+            } message: { Text("The image and PDF will be removed from this iPhone.") }
+        } else {
+            Color.clear.onAppear { model.back() }
+        }
+    }
+}
+
+/// Pinch to zoom, drag to pan.
+struct ZoomableImage: View {
+    let image: UIImage
+    @State private var scale: CGFloat = 1
+    @State private var base: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var baseOffset: CGSize = .zero
+    var body: some View {
+        Image(uiImage: image).resizable().scaledToFit()
+            .scaleEffect(scale).offset(offset)
+            .gesture(MagnifyGesture()
+                .onChanged { v in scale = max(1, min(8, base * v.magnification)) }
+                .onEnded { _ in base = scale; if scale == 1 { offset = .zero; baseOffset = .zero } })
+            .simultaneousGesture(DragGesture()
+                .onChanged { v in if scale > 1 { offset = CGSize(width: baseOffset.width + v.translation.width, height: baseOffset.height + v.translation.height) } }
+                .onEnded { _ in baseOffset = offset })
+            .onTapGesture(count: 2) { withAnimation { scale = scale > 1 ? 1 : 3; base = scale; if scale == 1 { offset = .zero; baseOffset = .zero } } }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
     }
 }

@@ -47,67 +47,82 @@ struct QuadShape: Shape {
 /// Drag the 4 corners (or the 4 edges) of the page; a magnifier shows the spot under the finger.
 struct CornerEditorView: View {
     @Bindable var model: ScanModel
+    let purpose: CameraPurpose
+    let onCancel: () -> Void
     @State private var dragging: Int? = nil        // 0-3 corner, 4-7 edge
     @State private var dragStart: [CGPoint] = []
     @State private var finger: CGPoint = .zero
 
+    var cap: Capture? { model.captures[purpose] }
+
     var body: some View {
-        VStack(spacing: 12) {
-            Text("Adjust the corners").font(.title3.bold()).padding(.top, 8)
-            Text(model.overviewFound ? "Drag a corner or an edge if the outline is not exact."
-                                     : "Page not found automatically. Drag the corners onto the page.")
-                .font(.footnote).foregroundStyle(model.overviewFound ? Color.secondary : Color.orange)
-            if let img = model.photoPreview {
-                GeometryReader { geo in
-                    let r = fitRect(aspect: model.photoSize.width / model.photoSize.height, in: geo.size)
-                    let k = r.width / model.photoSize.width       // view pt per photo px
-                    let pts = model.quad.map { CGPoint(x: r.minX + $0.x * k, y: r.minY + $0.y * k) }
-                    ZStack(alignment: .topLeading) {
-                        Image(decorative: img, scale: 1).resizable()
-                            .frame(width: r.width, height: r.height)
-                            .position(x: r.midX, y: r.midY)
-                        QuadShape(points: pts).fill(Color.green.opacity(0.15))
-                        QuadShape(points: pts).stroke(Color.green, lineWidth: 2)
-                        ForEach(0..<4, id: \.self) { i in
-                            Circle().fill(Color.green).frame(width: 22, height: 22)
-                                .overlay(Circle().stroke(.white, lineWidth: 2))
-                                .position(pts[i])
+        ZStack {
+            Color.black.ignoresSafeArea()
+            VStack(spacing: 10) {
+                TopBar(title: "Adjust edges", subtitle: cap?.detected == nil ? "Not found automatically · drag the corners" : "Drag a corner or an edge",
+                       onBack: { model.back() }, onCancel: onCancel)
+                if let cap {
+                    GeometryReader { geo in
+                        let r = fitRect(aspect: cap.size.width / cap.size.height, in: geo.size)
+                        let k = r.width / cap.size.width       // view pt per photo px
+                        let pts = cap.quad.map { CGPoint(x: r.minX + $0.x * k, y: r.minY + $0.y * k) }
+                        ZStack(alignment: .topLeading) {
+                            Image(decorative: cap.preview, scale: 1).resizable()
+                                .frame(width: r.width, height: r.height)
+                                .position(x: r.midX, y: r.midY)
+                            QuadShape(points: pts).fill(Brand.teal.opacity(0.18))
+                            QuadShape(points: pts).stroke(Brand.teal, lineWidth: 2.5)
+                            ForEach(0..<4, id: \.self) { i in
+                                Circle().fill(.white).frame(width: 24, height: 24)
+                                    .overlay(Circle().stroke(Brand.teal, lineWidth: 4))
+                                    .position(pts[i])
+                            }
+                            ForEach(0..<4, id: \.self) { i in
+                                let a = pts[i], b = pts[(i + 1) % 4]
+                                Capsule().fill(.white).frame(width: 30, height: 9)
+                                    .overlay(Capsule().stroke(Brand.teal, lineWidth: 2.5))
+                                    .rotationEffect(.radians(atan2(b.y - a.y, b.x - a.x)))
+                                    .position(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+                            }
+                            if dragging != nil {
+                                Magnifier(image: cap.preview, imageRect: r, point: finger, quad: pts)
+                                    .position(x: finger.x < geo.size.width / 2 ? geo.size.width - 75 : 75, y: 75)
+                            }
                         }
-                        ForEach(0..<4, id: \.self) { i in
-                            let a = pts[i], b = pts[(i + 1) % 4]
-                            Capsule().fill(Color.green).frame(width: 26, height: 8)
-                                .overlay(Capsule().stroke(.white, lineWidth: 1.5))
-                                .rotationEffect(.radians(atan2(b.y - a.y, b.x - a.x)))
-                                .position(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
-                        }
-                        if dragging != nil {
-                            Magnifier(image: img, imageRect: r, point: finger, quad: pts)
-                                .position(x: finger.x < geo.size.width / 2 ? geo.size.width - 75 : 75, y: 75)
-                        }
+                        .contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 0)
+                            .onChanged { v in drag(v, cap: cap, pts: pts, k: k, bounds: r) }
+                            .onEnded { _ in dragging = nil })
                     }
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0)
-                        .onChanged { v in drag(v, pts: pts, k: k, bounds: r) }
-                        .onEnded { _ in dragging = nil })
+                    .padding(.horizontal, 12)
                 }
-                .padding(.horizontal, 12)
+                HStack(spacing: 10) {
+                    SmallGlassButton(title: "Retake", icon: "arrow.counterclockwise") { model.back() }
+                    SmallGlassButton(title: "Auto", icon: "wand.and.stars") {
+                        if let d = cap?.detected { model.setQuad(d, for: purpose) }
+                    }
+                    .disabled(cap?.detected == nil)
+                    SmallGlassButton(title: "All", icon: "arrow.up.left.and.arrow.down.right") {
+                        if let c = cap { model.setQuad(c.full, for: purpose) }
+                    }
+                    Button { Task { await model.confirmCorners(purpose) } } label: {
+                        HStack { Text("Next"); Image(systemName: "chevron.right") }
+                            .font(.headline).foregroundStyle(.white)
+                            .padding(.horizontal, 18).frame(height: 46)
+                            .background(Brand.gradient, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.busy)
+                }
+                .padding(.bottom, 10)
             }
-            HStack(spacing: 10) {
-                Button("Retake") { model.retakeOverview() }.buttonStyle(.bordered)
-                Button("Auto") { if let d = model.detectedQuad { model.quad = d } }
-                    .buttonStyle(.bordered).disabled(model.detectedQuad == nil)
-                Button("Whole photo") { model.quad = model.fullQuad }.buttonStyle(.bordered)
-                Button("Done") { Task { await model.applyCorners() } }
-                    .buttonStyle(.borderedProminent).disabled(model.busy)
-            }
-            .padding(.bottom, 12)
+            if model.busy { ProgressView().tint(.white).scaleEffect(1.5) }
         }
     }
 
-    private func drag(_ v: DragGesture.Value, pts: [CGPoint], k: CGFloat, bounds r: CGRect) {
+    private func drag(_ v: DragGesture.Value, cap: Capture, pts: [CGPoint], k: CGFloat, bounds r: CGRect) {
         finger = v.location
         if dragging == nil {
-            // Pick the nearest corner or edge handle (within 44 pt).
             var best = 44.0 as CGFloat
             var pick: Int? = nil
             for i in 0..<4 {
@@ -116,18 +131,17 @@ struct CornerEditorView: View {
             }
             for i in 0..<4 {
                 let a = pts[i], b = pts[(i + 1) % 4]
-                let m = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
-                let d = hypot(m.x - v.startLocation.x, m.y - v.startLocation.y)
+                let d = hypot((a.x + b.x) / 2 - v.startLocation.x, (a.y + b.y) / 2 - v.startLocation.y)
                 if d < best { best = d; pick = 4 + i }
             }
             guard let p = pick else { return }
             dragging = p
-            dragStart = model.quad
+            dragStart = cap.quad
         }
         guard let d = dragging else { return }
         let dx = v.translation.width / k, dy = v.translation.height / k
         func clamp(_ p: CGPoint) -> CGPoint {
-            CGPoint(x: min(max(p.x, 0), model.photoSize.width), y: min(max(p.y, 0), model.photoSize.height))
+            CGPoint(x: min(max(p.x, 0), cap.size.width), y: min(max(p.y, 0), cap.size.height))
         }
         var q = dragStart
         if d < 4 {
@@ -138,7 +152,25 @@ struct CornerEditorView: View {
             q[i] = clamp(CGPoint(x: dragStart[i].x + dx, y: dragStart[i].y + dy))
             q[j] = clamp(CGPoint(x: dragStart[j].x + dx, y: dragStart[j].y + dy))
         }
-        model.quad = q
+        model.setQuad(q, for: purpose)
+    }
+}
+
+struct SmallGlassButton: View {
+    let title: String, icon: String
+    let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 2) {
+                Image(systemName: icon).font(.subheadline.weight(.semibold))
+                Text(title).font(.caption2.weight(.semibold))
+            }
+            .foregroundStyle(.white.opacity(enabled ? 1 : 0.4))
+            .frame(width: 62, height: 50)
+            .glass(RoundedRectangle(cornerRadius: 16), interactive: true)
+        }
+        .buttonStyle(.plain)
     }
 }
 

@@ -46,6 +46,12 @@ enum Registration {
 
     /// Best integer translation t so that cur(p) ~ ref(h(p) + t), by NCC.
     static func coarseTranslation(cur: GrayImage, ref: GrayImage, h: Mat3, radius: Int) -> Vec2? {
+        guard let r = coarseTranslationScored(cur: cur, ref: ref, h: h, radius: radius), r.1 > 0.3 else { return nil }
+        return r.0
+    }
+
+    /// Same as `coarseTranslation`, also returning the NCC score.
+    static func coarseTranslationScored(cur: GrayImage, ref: GrayImage, h: Mat3, radius: Int) -> (Vec2, Double)? {
         var pts = [(Int, Int, Float)]()   // rounded ref position + cur value
         let m = 2
         for y in stride(from: m, to: cur.height - m, by: 1) {
@@ -81,7 +87,7 @@ enum Registration {
                 if ncc > best { best = ncc; bestT = Vec2(Double(tx), Double(ty)) }
             }
         }
-        return best > 0.3 ? bestT : nil
+        return best > -1 ? (bestT, best) : nil
     }
 
     /// One strong corner (Shi-Tomasi score) per grid cell.

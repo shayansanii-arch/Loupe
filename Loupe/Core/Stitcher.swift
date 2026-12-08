@@ -10,6 +10,7 @@ struct Keyframe {
     var frameToCanvas: Mat3    // full-res frame px (top-left origin) -> canvas px (top-left origin)
     var sharpness: Double
     var dpi: Double
+    var gain: Double = 1       // brightness correction towards the overview
 }
 
 enum Stitcher {
@@ -51,7 +52,16 @@ enum Stitcher {
         var current: CGImage? = nil
         for chunk in stride(from: 0, to: ordered.count, by: batch) {
             for kf in ordered[chunk..<min(chunk + batch, ordered.count)] {
-                guard let img = CIImage(contentsOf: kf.url) else { continue }
+                guard var img = CIImage(contentsOf: kf.url, options: [.applyOrientationProperty: true]) else { continue }
+                img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
+                if abs(kf.gain - 1) > 0.01 {
+                    let g = CGFloat(min(1.5, max(0.67, kf.gain)))
+                    img = img.applyingFilter("CIColorMatrix", parameters: [
+                        "inputRVector": CIVector(x: g, y: 0, z: 0, w: 0),
+                        "inputGVector": CIVector(x: 0, y: g, z: 0, w: 0),
+                        "inputBVector": CIVector(x: 0, y: 0, z: g, w: 0),
+                    ])
+                }
                 if mask == nil || maskSize != img.extent.size {
                     mask = featherMask(size: img.extent.size)
                     maskSize = img.extent.size
