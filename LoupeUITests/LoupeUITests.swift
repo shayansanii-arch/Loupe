@@ -281,4 +281,118 @@ final class LoupeUITests: XCTestCase {
         search.typeText("zzzz")
         wait("emptyState")
     }
+
+    // MARK: - PDF tools
+
+    private func saveCurrent(_ name: String) {
+        tap("save")
+        let field = wait("titleField")
+        field.tap()
+        field.press(forDuration: 1.0)
+        if app.menuItems["Select All"].waitForExistence(timeout: 2) { app.menuItems["Select All"].tap() }
+        field.typeText(name)
+        tap("confirmSave")
+        gone("reviewTitle", 20)
+    }
+
+    private func viewerMenu(_ item: String) {
+        tap("viewerMore")
+        let b = app.buttons[item].firstMatch
+        XCTAssertTrue(b.waitForExistence(timeout: 5), "viewer menu item \(item) missing")
+        b.tap()
+    }
+
+    /// Merge, reorder/delete, extract, sign, lock and compress, from Home, the viewer and the Tools page.
+    func test7_PDFTools() {
+        launch(["-testImport"])
+        tap("tool.files")
+        waitLabel("reviewTitle", contains: "3 Pages", 30)
+        saveCurrent("Alpha")
+        tap("tool.photos")
+        waitLabel("reviewTitle", contains: "2 Pages", 30)
+        saveCurrent("Beta")
+
+        // Merge Beta then Alpha.
+        tap("tool.merge")
+        tap("merge.Beta")
+        tap("merge.Alpha")
+        let t = wait("mergeTitle")
+        t.tap()
+        t.typeText("Gamma")
+        tap("mergeConfirm")
+        waitLabel("viewerPageIndicator", contains: "of 5", 30)
+
+        // Reorder: remove page 1, move the last page up.
+        viewerMenu("Reorder Pages")
+        wait("pageRow.1")
+        // The red ⊖ sits at the left edge of the row.
+        app.cells.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
+        let del = app.buttons["Delete"].firstMatch
+        XCTAssertTrue(del.waitForExistence(timeout: 5))
+        del.tap()
+        tap("savePages")
+        waitLabel("viewerPageIndicator", contains: "of 4", 30)
+
+        // Extract two pages into a new document.
+        viewerMenu("Extract Pages")
+        wait("pageRow.1")
+        app.cells.element(boundBy: 0).tap()
+        app.cells.element(boundBy: 1).tap()
+        waitLabel("extractPages", contains: "2")
+        tap("extractPages")
+        waitLabel("viewerPageIndicator", contains: "of 2", 30)
+
+        // Sign page 1 with a new signature.
+        viewerMenu("Sign")
+        let pad = wait("signaturePad")
+        pad.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.6))
+            .press(forDuration: 0.05, thenDragTo: pad.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.4)))
+        tap("saveSignature")
+        wait("placedSignature")
+        tap("applySignature")
+        waitLabel("viewerPageIndicator", contains: "of 2", 30)
+
+        // Lock with a password.
+        viewerMenu("Lock with Password")
+        let pw = wait("lockPassword")
+        pw.tap(); pw.typeText("1234")
+        let again = wait("lockAgain")
+        again.tap(); again.typeText("1234")
+        tap("lockConfirm")
+        wait("lockedOK", 20)
+        wait("shareLocked")
+        tap("lockDone")
+
+        // Compress from the Tools page (pick a scan first).
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        tap("tool.all")
+        tap("tools.compress")
+        tap("pick.Gamma")
+        wait("size.Small", 30)
+        wait("size.Original", 30)
+        wait("shareCompressed")
+        tap("compressDone")
+
+        // Saved signature is offered next time.
+        tap("tools.sign")
+        tap("pick.Alpha")
+        wait("placedSignature", 10)
+        wait("savedSignature")
+    }
+
+    /// Not a check: saves screenshots of the main screens (run on its own).
+    func testZZ_Screenshots() {
+        launch(["-testImport"])
+        tap("tool.files")
+        waitLabel("reviewTitle", contains: "3 Pages", 30)
+        saveCurrent("Contract")
+        func shot(_ name: String) {
+            let a = XCTAttachment(screenshot: app.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a)
+        }
+        sleep(2); shot("home")
+        tap("tool.all"); sleep(1); shot("tools")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        tap("scanRow"); sleep(2)
+        tap("viewerMore"); sleep(1); shot("viewer-menu")
+    }
 }

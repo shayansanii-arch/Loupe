@@ -72,7 +72,7 @@ enum ScanFilter: String, CaseIterable, Identifiable {
         case .enhance:
             // Color restoration: neutralize the paper tint (paper -> white), then auto levels and a little punch.
             var out = Self.whiteBalanced(img)
-            for f in out.autoAdjustmentFilters(options: [.redEye: false, .enhance: true]) {
+            for f in out.autoAdjustmentFilters(options: [.redEye: false, .enhance: true, .level: false, .crop: false]) {
                 f.setValue(out, forKey: kCIInputImageKey)
                 if let o = f.outputImage { out = o }
             }

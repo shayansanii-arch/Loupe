@@ -5,6 +5,7 @@ struct ViewerView: View {
     let scan: SavedScan
     let store: ScanStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(Nav.self) private var nav
     @State private var page = 0
     @State private var showText = false
     @State private var confirmDelete = false
@@ -19,6 +20,7 @@ struct ViewerView: View {
             TabView(selection: $page) {
                 ForEach(Array(urls.enumerated()), id: \.offset) { i, url in
                     ZoomableImage(url: url).tag(i)
+                        .id("\(url.path)-\(Self.stamp(url))")
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
@@ -40,6 +42,11 @@ struct ViewerView: View {
                     } label: { Label("Category", systemImage: "folder") }
                     .pickerStyle(.menu)
                     ShareLink(items: urls) { Label("Share Images", systemImage: "photo.on.rectangle") }
+                    Section("PDF Tools") {
+                        ForEach([ScanTool.arrange, .extract, .sign, .lock, .compress]) { t in
+                            Button { nav.open(t, on: current) } label: { Label(t.rawValue, systemImage: Self.icon(t)) }
+                        }
+                    }
                     Divider()
                     Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
                 } label: {
@@ -48,7 +55,7 @@ struct ViewerView: View {
                 .accessibilityIdentifier("viewerMore")
             }
             ToolbarItemGroup(placement: .bottomBar) {
-                ShareLink(item: store.pdfURL(current)) {
+                ShareLink(item: store.sharePDF(current)) {
                     Label("Share PDF", systemImage: "square.and.arrow.up")
                 }
                 .accessibilityIdentifier("sharePDF")
@@ -74,6 +81,24 @@ struct ViewerView: View {
             TextField("Name", text: $newTitle)
             Button("Cancel", role: .cancel) {}
             Button("Save") { store.update(current, title: newTitle, category: current.category) }
+        }
+    }
+}
+
+extension ViewerView {
+    static func stamp(_ url: URL) -> Double {
+        ((try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast)
+            .timeIntervalSince1970
+    }
+
+    static func icon(_ t: ScanTool) -> String {
+        switch t {
+        case .arrange: return "arrow.up.arrow.down"
+        case .extract: return "doc.on.doc"
+        case .sign: return "signature"
+        case .lock: return "lock"
+        case .compress: return "arrow.down.right.and.arrow.up.left"
+        case .text: return "text.viewfinder"
         }
     }
 }

@@ -10,6 +10,7 @@ struct LoupeApp: App {
             for u in (try? fm.contentsOfDirectory(at: ScanStore.root, includingPropertiesForKeys: nil)) ?? [] {
                 try? fm.removeItem(at: u)
             }
+            try? fm.removeItem(at: SignatureStore.dir)
             for k in ["flashMode", "edgeMode", "customPapers"] { UserDefaults.standard.removeObject(forKey: k) }
             UIView.setAnimationsEnabled(false)
         }

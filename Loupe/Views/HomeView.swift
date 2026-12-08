@@ -23,7 +23,7 @@ struct HomeView: View {
     @State private var filter: ScanCategory? = nil
     @State private var showFiles = false
     @State private var ocrJob: OCRJob?
-    @State private var path: [SavedScan] = []
+    @State private var nav = Nav()
 
     struct OCRJob: Identifiable { let id = UUID(); let images: [Data] }
 
@@ -34,7 +34,7 @@ struct HomeView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack(path: $nav.path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     if query.isEmpty { tools }
@@ -47,14 +47,20 @@ struct HomeView: View {
             .background(Color(.systemGroupedBackground))
             .navigationTitle("Loupe")
             .searchable(text: $query, prompt: "Search titles and text")
-            .navigationDestination(for: SavedScan.self) { s in
-                ViewerView(scan: s, store: store)
+            .navigationDestination(for: Route.self) { r in
+                switch r {
+                case .scan(let s): ViewerView(scan: s, store: store)
+                case .tools: ToolsView(model: model, store: store, onImportFiles: importFiles)
+                case .pages(let s, let m): PageEditorView(scan: s, mode: m, store: store, model: model)
+                case .merge: MergeView(store: store, model: model)
+                case .sign(let s): SignView(scan: s, store: store, model: model)
+                }
             }
             .overlay(alignment: .bottom) { if query.isEmpty { cameraButton } }
-            .overlay(alignment: .bottom) {
+            .overlay(alignment: .top) {
                 if let t = model.toast {
-                    Toast(text: t).padding(.bottom, 110)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    Toast(text: t).padding(.top, 4)
+                        .transition(.move(edge: .top).combined(with: .opacity))
                         .task {
                             try? await Task.sleep(for: .seconds(2.5))
                             withAnimation { model.toast = nil }
@@ -63,6 +69,20 @@ struct HomeView: View {
             }
             .overlay { if model.busy && !model.isScanning { ProgressView().controlSize(.large) } }
             .animation(.default, value: model.toast)
+        }
+        .environment(nav)
+        .sheet(item: $nav.picking) { tool in
+            ScanPicker(tool: tool, store: store) { s in
+                // Let the picker close before pushing or presenting the tool.
+                Task { try? await Task.sleep(for: .milliseconds(350)); nav.open(tool, on: s) }
+            }
+        }
+        .sheet(item: $nav.sheet) { sh in
+            switch sh {
+            case .lock(let s): LockSheet(scan: s)
+            case .compress(let s): CompressSheet(scan: s)
+            case .text(let s): TextSheet(title: s.title) { await store.recognizeText(s) }
+            }
         }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.pdf, .image], allowsMultipleSelection: true) { r in
             if case .success(let urls) = r { Task { await model.importFiles(urls) } }
@@ -82,8 +102,15 @@ struct HomeView: View {
 
     // MARK: Tools
 
+    private func importFiles() {
+        #if DEBUG
+        if ScanModel.testImport { Task { await model.importFiles([ScanModel.samplePDF(pages: 3)]) }; return }
+        #endif
+        showFiles = true
+    }
+
     private var tools: some View {
-        HStack(alignment: .top, spacing: 0) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0, alignment: .top), count: 4), spacing: 18) {
             Button { Task { await model.startScan(.scan) } } label: { ToolTile(icon: "doc.viewfinder", title: "Scan") }
                 .buttonStyle(.plain).accessibilityIdentifier("tool.scan")
             Button { Task { await model.startScan(.idCard) } } label: { ToolTile(icon: "person.text.rectangle", title: "ID Card") }
@@ -92,17 +119,18 @@ struct HomeView: View {
                 ToolTile(icon: "photo.on.rectangle", title: "Photos")
             }
             .accessibilityIdentifier("tool.photos")
-            Button {
-                #if DEBUG
-                if ScanModel.testImport { Task { await model.importFiles([ScanModel.samplePDF(pages: 3)]) }; return }
-                #endif
-                showFiles = true
-            } label: { ToolTile(icon: "folder", title: "Files") }
+            Button(action: importFiles) { ToolTile(icon: "folder", title: "Files") }
                 .buttonStyle(.plain).accessibilityIdentifier("tool.files")
             ImportPhotosButton(onPick: { d in ocrJob = OCRJob(images: d) }) {
                 ToolTile(icon: "text.viewfinder", title: "Text")
             }
             .accessibilityIdentifier("tool.text")
+            Button { nav.path.append(.merge) } label: { ToolTile(icon: "rectangle.stack.badge.plus", title: "Merge") }
+                .buttonStyle(.plain).accessibilityIdentifier("tool.merge")
+            Button { nav.picking = .sign } label: { ToolTile(icon: "signature", title: "Sign") }
+                .buttonStyle(.plain).accessibilityIdentifier("tool.sign")
+            Button { nav.path.append(.tools) } label: { ToolTile(icon: "square.grid.2x2", title: "All Tools") }
+                .buttonStyle(.plain).accessibilityIdentifier("tool.all")
         }
     }
 
@@ -239,7 +267,7 @@ struct ScanRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            NavigationLink(value: scan) {
+            NavigationLink(value: Route.scan(scan)) {
                 HStack(spacing: 12) {
                     Thumb(url: store.thumbURL(scan))
                     VStack(alignment: .leading, spacing: 3) {
@@ -255,7 +283,7 @@ struct ScanRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("scanRow")
-            ShareLink(item: store.pdfURL(scan)) {
+            ShareLink(item: store.sharePDF(scan)) {
                 Image(systemName: "square.and.arrow.up")
                     .font(.body).frame(width: 40, height: 44).contentShape(Rectangle())
             }
