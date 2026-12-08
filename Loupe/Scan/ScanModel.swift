@@ -31,7 +31,7 @@ enum ScanMode: String, CaseIterable, Identifiable {
 }
 
 enum ScanStep: Equatable {
-    case setup, overview, overviewReview, sweep, stitching, result
+    case setup, overview, corners, overviewReview, sweep, stitching, result
 }
 
 /// Live state shown during the sweep.
@@ -74,6 +74,15 @@ final class ScanModel {
     var overviewImage: CGImage?        // flattened page
     var overviewFound = true
     var singleDPI: Double = 0
+    /// Live page outline in the camera view, normalized 0...1 (TL, TR, BR, BL).
+    var liveQuad: [CGPoint]? = nil
+    var liveFrameAspect: CGFloat = 3.0 / 4.0
+    // Captured photo + editable corners (photo pixels, top-left origin).
+    var photo: CIImage?
+    var photoPreview: CGImage?         // downscaled for the corner editor
+    var photoSize: CGSize = .zero
+    var quad: [CGPoint] = []
+    var detectedQuad: [CGPoint]? = nil
 
     // Sweep
     var live = SweepLive()
@@ -102,37 +111,96 @@ final class ScanModel {
         cameraAllowed = await CameraController.requestAccess()
         guard cameraAllowed else { return }
         step = .overview
+        liveQuad = nil
         cameraInfo = await camera.configure(mode: .photo, lens: .wide)
+        startLiveDetection()
         camera.start()
+    }
+
+    /// Detects the page in the preview frames and publishes a smoothed outline.
+    private func startLiveDetection() {
+        var n = 0
+        camera.onFrame = { [weak self] pb in
+            n += 1
+            guard n % 3 == 0 else { return }
+            let w = Double(CVPixelBufferGetWidth(pb)), h = Double(CVPixelBufferGetHeight(pb))
+            let q = PageDetector.detect(in: pb)?.map { CGPoint(x: $0.x / w, y: $0.y / h) }
+            DispatchQueue.main.async {
+                guard let self, self.step == .overview else { return }
+                self.liveFrameAspect = CGFloat(w / h)
+                if let q {
+                    if let old = self.liveQuad {
+                        self.liveQuad = zip(old, q).map { CGPoint(x: $0.x * 0.5 + $1.x * 0.5, y: $0.y * 0.5 + $1.y * 0.5) }
+                    } else {
+                        self.liveQuad = q
+                    }
+                } else {
+                    self.liveQuad = nil
+                }
+            }
+        }
     }
 
     func captureOverview() async {
         busy = true
         defer { busy = false }
+        camera.onFrame = nil
         guard let data = await camera.capturePhoto(),
-              let photo = CIImage(data: data, options: [.applyOrientationProperty: true]) else {
+              let raw = CIImage(data: data, options: [.applyOrientationProperty: true]) else {
             errorText = "Could not take the photo. Try again."
+            startLiveDetection()
             return
         }
-        let e = photo.extent
-        let quad = PageDetector.detect(in: photo)
-        overviewFound = quad != nil
-        let q = quad ?? [Vec2(0, 0), Vec2(e.width, 0), Vec2(e.width, e.height), Vec2(0, e.height)]
+        camera.stop()
+        let e = raw.extent
+        let img = raw.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+        photo = img
+        photoSize = e.size
+        let ps = min(1, 1600 / max(e.width, e.height))
+        photoPreview = ci.createCGImage(img.transformed(by: CGAffineTransform(scaleX: ps, y: ps)),
+                                        from: CGRect(x: 0, y: 0, width: (e.width * ps).rounded(.down), height: (e.height * ps).rounded(.down)))
+        let found = PageDetector.detect(in: img)?.map { CGPoint(x: $0.x, y: $0.y) }
+        detectedQuad = found
+        overviewFound = found != nil
+        quad = found ?? fullQuad
+        step = .corners
+    }
+
+    var fullQuad: [CGPoint] {
+        [CGPoint(x: 0, y: 0), CGPoint(x: photoSize.width, y: 0),
+         CGPoint(x: photoSize.width, y: photoSize.height), CGPoint(x: 0, y: photoSize.height)]
+    }
+
+    /// Flattens the photo with the (possibly edited) corners.
+    func applyCorners() async {
+        guard let photo else { return }
+        busy = true
+        defer { busy = false }
+        let q = quad.map { Vec2(Double($0.x), Double($0.y)) }
         let native = PageDetector.nativeSize(of: q)
         let inch = paper.inches
         // Keep the native horizontal resolution; the aspect ratio comes from the paper size.
         let w = native.width.rounded()
         let size = CGSize(width: w, height: (w * inch.height / inch.width).rounded())
-        let flat = PageDetector.rectify(photo, quad: q, size: size)
-        overviewImage = ci.createCGImage(flat, from: CGRect(origin: .zero, size: size),
-                                         format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        let ci = ci
+        let img = await Task.detached(priority: .userInitiated) {
+            ci.createCGImage(PageDetector.rectify(photo, quad: q, size: size), from: CGRect(origin: .zero, size: size),
+                             format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        }.value
+        overviewImage = img
         singleDPI = Double(w) / Double(inch.width)
         step = .overviewReview
     }
 
+    func editCorners() {
+        step = .corners
+    }
+
     func retakeOverview() {
         overviewImage = nil
-        step = .overview
+        photo = nil
+        photoPreview = nil
+        Task { await startOverview() }
     }
 
     func startSweep() async {
@@ -211,9 +279,12 @@ final class ScanModel {
     }
 
     func reset() {
+        camera.onFrame = nil
         camera.stop()
         result = nil
         overviewImage = nil
+        photo = nil
+        photoPreview = nil
         live = SweepLive()
         step = .setup
     }

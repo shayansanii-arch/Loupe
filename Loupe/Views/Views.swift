@@ -8,6 +8,7 @@ struct RootView: View {
             switch model.step {
             case .setup: SetupView(model: model)
             case .overview: OverviewCaptureView(model: model)
+            case .corners: CornerEditorView(model: model)
             case .overviewReview: OverviewReviewView(model: model)
             case .sweep: SweepView(model: model)
             case .stitching: StitchingView(model: model)
@@ -126,8 +127,12 @@ struct OverviewCaptureView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             CameraPreview(session: model.camera.session).ignoresSafeArea()
+            LiveQuadOverlay(quad: model.liveQuad, aspect: model.liveFrameAspect).ignoresSafeArea()
             VStack {
-                HintBanner(text: "Step 1 · Whole page in view, phone flat above it. Take one photo.", color: .blue)
+                HintBanner(text: model.liveQuad == nil
+                           ? "Step 1 · Whole page in view, phone flat above it"
+                           : "Page found · take the photo",
+                           color: model.liveQuad == nil ? .blue : .green)
                 Spacer()
                 Text(model.cameraInfo).font(.caption2).foregroundStyle(.white.opacity(0.7))
                 HStack {
@@ -163,13 +168,14 @@ struct OverviewReviewView: View {
                     .padding(.horizontal)
             }
             if !model.overviewFound {
-                Text("Page edges not found, the whole photo is used. For best results retake on a darker background.")
+                Text("Page edges were not found automatically. Check the corners, or retake on a darker background.")
                     .font(.footnote).foregroundStyle(.orange).padding(.horizontal)
             }
             Text("Single photo: \(Int(model.singleDPI)) dpi · target \(Int(model.mode.targetDPI)) dpi")
                 .font(.subheadline).foregroundStyle(.secondary)
             HStack {
                 Button("Retake") { model.retakeOverview() }.buttonStyle(.bordered)
+                Button("Edit corners") { model.editCorners() }.buttonStyle(.bordered)
                 Button("Start sweep") { Task { await model.startSweep() } }.buttonStyle(.borderedProminent)
             }
             .padding(.bottom)
