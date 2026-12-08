@@ -42,6 +42,10 @@ final class LoupeUITests: XCTestCase {
             }
         }
         let e = wait(id, file: file, line: line)
+        // The floating tab bar and camera button cover the bottom of the screen: bring low rows up first.
+        if app.tabBars.firstMatch.exists, e.frame.maxY > app.windows.firstMatch.frame.maxY - 170, e.frame.height < 200 {
+            app.swipeUp()
+        }
         let p = NSPredicate(format: "hittable == true")
         // Long lists: scroll until the element can be tapped.
         for _ in 0..<5 where !e.isHittable {
