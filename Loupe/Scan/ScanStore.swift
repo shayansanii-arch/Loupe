@@ -192,6 +192,24 @@ final class ScanStore {
         return t
     }
 
+    /// Headings, paragraphs and tables of the scan (read once, then kept in blocks.json).
+    func blocks(_ s: SavedScan) async -> [DocBlock] {
+        let url = Self.folder(s).appendingPathComponent("blocks.json")
+        if let d = try? Data(contentsOf: url), let b = try? JSONDecoder().decode([DocBlock].self, from: d) { return b }
+        let urls = pageURLs(s)
+        let blocks = await DocAnalyzer.analyze(urls.compactMap { UIImage(contentsOfFile: $0.path)?.cgImage })
+        try? JSONEncoder().encode(blocks).write(to: url)
+        return blocks
+    }
+
+    /// Writes a file for sharing (in a fresh temporary folder, named after the scan).
+    nonisolated static func exportFile(_ data: Data, name: String, ext: String) -> URL? {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent(safeFileName(name) + "." + ext)
+        return (try? data.write(to: url)) != nil ? url : nil
+    }
+
     nonisolated static func ocrLines(_ s: SavedScan) -> [[OCRLine]]? {
         guard let d = try? Data(contentsOf: ocrURL(s)) else { return nil }
         return try? JSONDecoder().decode([[OCRLine]].self, from: d)

@@ -34,8 +34,20 @@ final class LoupeUITests: XCTestCase {
     }
 
     private func tap(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
+        // Rows of long lists only exist once scrolled to: look down, then back up.
+        if !el(id).waitForExistence(timeout: 3) {
+            for dir in ["up", "up", "up", "up", "down", "down", "down", "down", "down", "down"] {
+                if dir == "up" { app.swipeUp() } else { app.swipeDown() }
+                if el(id).waitForExistence(timeout: 1) { break }
+            }
+        }
         let e = wait(id, file: file, line: line)
         let p = NSPredicate(format: "hittable == true")
+        // Long lists: scroll until the element can be tapped.
+        for _ in 0..<5 where !e.isHittable {
+            if XCTWaiter().wait(for: [expectation(for: p, evaluatedWith: e)], timeout: 1.5) == .completed { break }
+            app.swipeUp()
+        }
         // The tap itself lets the interruption monitor answer a system alert first.
         if XCTWaiter().wait(for: [expectation(for: p, evaluatedWith: e)], timeout: 8) != .completed {
             XCTFail("\(id) is on screen but cannot be tapped: \(e.frame)", file: file, line: line)
@@ -93,6 +105,7 @@ final class LoupeUITests: XCTestCase {
         tap("tool.scan")
         wait("shutter")
         assertTouchSize(["back", "close", "help", "flash", "edgeMode", "shutter", "cameraImport"])
+        wait("cameraHint")
 
         tap("help")
         wait("helpDone")
@@ -273,7 +286,7 @@ final class LoupeUITests: XCTestCase {
         tap("textDone")
 
         // Search by recognized text (filled in the background after saving).
-        let search = app.searchFields.firstMatch
+        let search = app.textFields["homeSearch"]
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         search.tap()
         search.typeText("sample page 3")
@@ -312,8 +325,9 @@ final class LoupeUITests: XCTestCase {
         waitLabel("reviewTitle", contains: "2 Pages", 30)
         saveCurrent("Beta")
 
-        // Merge Beta then Alpha.
-        tap("tool.merge")
+        // Merge Beta then Alpha (Tools tab).
+        tap("tool.all")
+        tap("tools.merge")
         tap("merge.Beta")
         tap("merge.Alpha")
         let t = wait("mergeTitle")
@@ -365,7 +379,7 @@ final class LoupeUITests: XCTestCase {
 
         // Compress from the Tools page (pick a scan first).
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        tap("tool.all")
+        wait("tools.compress")
         tap("tools.compress")
         tap("pick.Gamma")
         wait("size.Small", 30)
@@ -380,19 +394,87 @@ final class LoupeUITests: XCTestCase {
         wait("savedSignature")
     }
 
-    /// Not a check: saves screenshots of the main screens (run on its own).
-    func testZZ_Screenshots() {
+    /// Tabs, To Word, To Excel, Translate and ID Photo.
+    func test8_ConvertTranslateIDPhoto() {
         launch(["-testImport"])
         tap("tool.files")
         waitLabel("reviewTitle", contains: "3 Pages", 30)
-        saveCurrent("Contract")
+        saveCurrent("Report")
+
+        // The newest scan has quick actions on Home.
+        tap("quick.view")
+        waitLabel("viewerPageIndicator", contains: "of 3", 20)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        // Files tab lists it; Tools tab is there.
+        app.tabBars.buttons["Files"].tap()
+        wait("scanRow")
+        app.tabBars.buttons["Tools"].tap()
+        wait("tools.word")
+        app.tabBars.buttons["Home"].tap()
+
+        // To Word from Home (pick the scan).
+        tap("tool.word")
+        tap("pick.Report")
+        wait("wordPreview", 90)
+        wait("exportOffice", 30)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        // To Excel from the viewer: page 3 has a table.
+        tap("scanRow")
+        viewerMenu("To Excel")
+        wait("tablesFound", 90)
+        wait("tablePreview")
+        wait("exportOffice", 30)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        // ID photo from a library photo (the sample has no face: placed by hand), then saved as a 2-page document.
+        tap("tool.idPhoto")
+        tap("idChoosePhoto")
+        wait("idPreview", 30)
+        wait("noFace")
+        tap("bg.Blue")
+        tap("idSave")
+        waitLabel("viewerPageIndicator", contains: "of 2", 30)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        // Translate: shows the original and a language; translating needs the language downloaded by iOS.
+        app.tabBars.buttons["Tools"].tap()
+        tap("tools.translate")
+        tap("pick.Report")
+        wait("originalText", 90)
+        wait("targetLanguage")
+        tap("translateButton")
+        let done = NSPredicate(format: "exists == true")
+        let r = XCTWaiter().wait(for: [expectation(for: done, evaluatedWith: el("translatedText")),
+                                       expectation(for: done, evaluatedWith: el("translateError"))],
+                                 timeout: 30, enforceOrder: false)
+        print("TRANSLATE-RESULT:", r.rawValue, el("targetLanguage").label, el("targetLanguage").value ?? "", el("translatedText").exists, el("translateError").exists ? el("translateError").label : "-")
+    }
+
+    /// Not a check: saves screenshots of the main screens (run on its own).
+    func testZZ_Screenshots() {
+        launch(["-testImport"])
         func shot(_ name: String) {
             let a = XCTAttachment(screenshot: app.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a)
         }
-        sleep(2); shot("home")
-        tap("tool.all"); sleep(1); shot("tools")
+        sleep(1); shot("1-home-empty")
+        tap("tool.photos")
+        waitLabel("reviewTitle", contains: "2 Pages", 30)
+        saveCurrent("Receipt")
+        tap("tool.files")
+        waitLabel("reviewTitle", contains: "3 Pages", 30)
+        saveCurrent("Contract")
+        sleep(2); shot("2-home")
+        app.tabBars.buttons["Files"].tap(); sleep(1); shot("3-files")
+        app.tabBars.buttons["Tools"].tap(); sleep(1); shot("4-tools")
+        app.tabBars.buttons["Home"].tap()
+        tap("quick.view"); sleep(2); shot("5-viewer")
+        tap("viewerWord"); wait("wordPreview", 90); sleep(1); shot("6-word")
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        tap("scanRow"); sleep(2)
-        tap("viewerMore"); sleep(1); shot("viewer-menu")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        tap("tool.idPhoto"); sleep(1); shot("7-idphoto")
     }
 }

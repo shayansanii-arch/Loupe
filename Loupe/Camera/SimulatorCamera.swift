@@ -30,8 +30,22 @@ enum SimulatorCamera {
             "Loupe sample page \(number)".draw(at: CGPoint(x: 90 * k, y: 90 * k), withAttributes: title)
             let body: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 34 * k), .foregroundColor: UIColor.darkGray]
             let para = "The quick brown fox jumps over the lazy dog. Scanning test text for Loupe. "
-            String(repeating: para, count: 16).draw(in: CGRect(x: 90 * k, y: 220 * k, width: size.width - 180 * k, height: size.height - 320 * k),
-                                                    withAttributes: body)
+            let rows = number == 3 ? 6 : 16   // page 3 also has a table (for To Excel)
+            String(repeating: para, count: rows).draw(in: CGRect(x: 90 * k, y: 220 * k, width: size.width - 180 * k, height: size.height - 320 * k),
+                                                      withAttributes: body)
+            if number == 3 {
+                let cells = [["Item", "Qty", "Price"], ["Paper", "2", "4.50"], ["Ink", "1", "12.00"], ["Folder", "3", "7.25"]]
+                let x0 = 90 * k, y0 = 900 * k, cw = (size.width - 180 * k) / 3, ch = 90 * k
+                let cell: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 36 * k), .foregroundColor: UIColor.black]
+                UIColor.black.setStroke()
+                for (r, row) in cells.enumerated() {
+                    for (c, t) in row.enumerated() {
+                        let rect = CGRect(x: x0 + CGFloat(c) * cw, y: y0 + CGFloat(r) * ch, width: cw, height: ch)
+                        let path = UIBezierPath(rect: rect); path.lineWidth = 2 * k; path.stroke()
+                        t.draw(at: CGPoint(x: rect.minX + 16 * k, y: rect.minY + 22 * k), withAttributes: cell)
+                    }
+                }
+            }
         }
     }
 }

@@ -42,6 +42,11 @@ struct ViewerView: View {
                     } label: { Label("Category", systemImage: "folder") }
                     .pickerStyle(.menu)
                     ShareLink(items: urls) { Label("Share Images", systemImage: "photo.on.rectangle") }
+                    Section("Convert") {
+                        ForEach([ScanTool.word, .excel, .translate]) { t in
+                            Button { nav.open(t, on: current) } label: { Label(t.rawValue, systemImage: Self.icon(t)) }
+                        }
+                    }
                     Section("PDF Tools") {
                         ForEach([ScanTool.arrange, .extract, .sign, .lock, .compress]) { t in
                             Button { nav.open(t, on: current) } label: { Label(t.rawValue, systemImage: Self.icon(t)) }
@@ -54,18 +59,27 @@ struct ViewerView: View {
                 }
                 .accessibilityIdentifier("viewerMore")
             }
-            ToolbarItemGroup(placement: .bottomBar) {
-                ShareLink(item: store.sharePDF(current)) {
-                    Label("Share PDF", systemImage: "square.and.arrow.up")
-                }
-                .accessibilityIdentifier("sharePDF")
-                Spacer()
-                Button { showText = true } label: { Label("Extract Text", systemImage: "text.viewfinder") }
+        }
+        .safeAreaInset(edge: .bottom) {
+            HStack(spacing: 0) {
+                ShareLink(item: store.sharePDF(current)) { ActionLabel(icon: "square.and.arrow.up", title: "Share") }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("sharePDF")
+                Button { showText = true } label: { ActionLabel(icon: "text.viewfinder", title: "Text") }
+                    .buttonStyle(.plain)
                     .accessibilityIdentifier("extractText")
-                Spacer()
-                Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
+                Button { nav.open(.word, on: current) } label: { ActionLabel(icon: "doc.richtext", title: "To Word") }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("viewerWord")
+                Button { nav.open(.sign, on: current) } label: { ActionLabel(icon: "signature", title: "Sign") }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("viewerSign")
+                Button { confirmDelete = true } label: { ActionLabel(icon: "trash", title: "Delete", tint: .red) }
+                    .buttonStyle(.plain)
                     .accessibilityIdentifier("deleteScan")
             }
+            .padding(.horizontal, 8).padding(.top, 6)
+            .background(.bar)
         }
         .sheet(isPresented: $showText) {
             TextSheet(title: current.title) { await store.recognizeText(current) }
@@ -99,7 +113,26 @@ extension ViewerView {
         case .lock: return "lock"
         case .compress: return "arrow.down.right.and.arrow.up.left"
         case .text: return "text.viewfinder"
+        case .word: return "doc.richtext"
+        case .excel: return "tablecells"
+        case .translate: return "translate"
         }
+    }
+}
+
+/// Icon with a caption underneath; the whole area is tappable.
+struct ActionLabel: View {
+    let icon: String
+    let title: String
+    var tint: Color = .primary
+    var body: some View {
+        VStack(spacing: 4) {
+            Image(systemName: icon).font(.system(size: 19)).frame(height: 22)
+            Text(title).font(.caption2)
+        }
+        .foregroundStyle(tint)
+        .frame(maxWidth: .infinity, minHeight: 50)
+        .contentShape(Rectangle())
     }
 }
 

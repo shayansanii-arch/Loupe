@@ -9,14 +9,19 @@ enum Route: Hashable {
     case pages(SavedScan, PageMode)
     case merge
     case sign(SavedScan)
+    case convert(SavedScan, ConvertTarget)
+    case translate(SavedScan)
+    case idPhoto
 }
+
+enum AppTab: Hashable { case home, files, tools }
 
 enum PageMode: Hashable { case arrange, extract }
 
 /// Tools that work on one saved scan (picked first when opened from the Tools list).
 enum ScanTool: String, Identifiable {
     case arrange = "Reorder Pages", extract = "Extract Pages", sign = "Sign", lock = "Lock with Password",
-         compress = "Compress", text = "Extract Text"
+         compress = "Compress", text = "Extract Text", word = "To Word", excel = "To Excel", translate = "Translate"
     var id: String { rawValue }
 }
 
@@ -34,7 +39,15 @@ enum ToolSheet: Identifiable {
 @MainActor
 @Observable
 final class Nav {
-    var path: [Route] = []
+    var tab: AppTab = .home
+    var homePath: [Route] = []
+    var filesPath: [Route] = []
+    var toolsPath: [Route] = []
+    /// The path of the tab on screen.
+    var path: [Route] {
+        get { tab == .home ? homePath : tab == .files ? filesPath : toolsPath }
+        set { switch tab { case .home: homePath = newValue; case .files: filesPath = newValue; case .tools: toolsPath = newValue } }
+    }
     var sheet: ToolSheet?
     var picking: ScanTool?
 
@@ -46,6 +59,9 @@ final class Nav {
         case .lock: sheet = .lock(s)
         case .compress: sheet = .compress(s)
         case .text: sheet = .text(s)
+        case .word: path.append(.convert(s, .word))
+        case .excel: path.append(.convert(s, .excel))
+        case .translate: path.append(.translate(s))
         }
     }
 }
@@ -58,51 +74,68 @@ struct ToolsView: View {
     @Environment(Nav.self) private var nav
     var onImportFiles: () -> Void
 
-    private let cols = Array(repeating: GridItem(.flexible(), spacing: 0, alignment: .top), count: 4)
-
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 26) {
-                section("Scan") {
-                    tile("doc.viewfinder", "Scan", "tools.scan") { Task { await model.startScan(.scan) } }
-                    tile("person.text.rectangle", "ID Card", "tools.id") { Task { await model.startScan(.idCard) } }
-                }
-                section("Import") {
-                    ImportPhotosButton(onPick: { d in Task { await model.importImages(d) } }) {
-                        ToolTile(icon: "photo.on.rectangle", title: "Photos")
-                    }
-                    .accessibilityIdentifier("tools.photos")
-                    tile("folder", "Files", "tools.files", action: onImportFiles)
-                }
-                section("PDF Tools") {
-                    tile("rectangle.stack.badge.plus", "Merge", "tools.merge") { nav.path.append(.merge) }
-                    tile("doc.on.doc", "Extract Pages", "tools.extract") { nav.picking = .extract }
-                    tile("arrow.up.arrow.down", "Reorder Pages", "tools.arrange") { nav.picking = .arrange }
-                    tile("signature", "Sign", "tools.sign") { nav.picking = .sign }
-                    tile("lock", "Lock", "tools.lock") { nav.picking = .lock }
-                    tile("arrow.down.right.and.arrow.up.left", "Compress", "tools.compress") { nav.picking = .compress }
-                }
-                section("Convert") {
-                    tile("text.viewfinder", "Extract Text", "tools.text") { nav.picking = .text }
-                }
+        List {
+            Section("Scan") {
+                row("doc.viewfinder", "Scan", "Photograph pages; edges are found for you", "tools.scan") { Task { await model.startScan(.scan) } }
+                row("person.text.rectangle", "ID Card", "Front and back on one A4 page, real size", "tools.id") { Task { await model.startScan(.idCard) } }
+                row("person.crop.square", "ID Photo", "Passport and visa photos with a plain background", "tools.idPhoto") { nav.path.append(.idPhoto) }
             }
-            .padding(20)
+            Section("Import") {
+                ImportPhotosButton(onPick: { d in Task { await model.importImages(d) } }) {
+                    ToolRow(icon: "photo.on.rectangle", title: "Photos", detail: "Turn photos from your library into a scan")
+                }
+                .accessibilityIdentifier("tools.photos")
+                row("folder", "Files", "Bring in PDFs and images from the Files app", "tools.files", action: onImportFiles)
+            }
+            Section("Convert") {
+                row("text.viewfinder", "Extract Text", "Copy the text of a scan (Persian too)", "tools.text") { nav.picking = .text }
+                row("doc.richtext", "To Word", "An editable Word document with headings and tables", "tools.word") { nav.picking = .word }
+                row("tablecells", "To Excel", "Tables become a spreadsheet", "tools.excel") { nav.picking = .excel }
+                row("translate", "Translate", "Translate a scan on this iPhone", "tools.translate") { nav.picking = .translate }
+            }
+            Section("PDF Tools") {
+                row("rectangle.stack.badge.plus", "Merge", "Join several scans into one PDF", "tools.merge") { nav.path.append(.merge) }
+                row("doc.on.doc", "Extract Pages", "Copy some pages into a new PDF", "tools.extract") { nav.picking = .extract }
+                row("arrow.up.arrow.down", "Reorder Pages", "Change the order or remove pages", "tools.arrange") { nav.picking = .arrange }
+                row("signature", "Sign", "Draw your signature and place it on a page", "tools.sign") { nav.picking = .sign }
+                row("lock", "Lock", "Share a copy that needs a password", "tools.lock") { nav.picking = .lock }
+                row("arrow.down.right.and.arrow.up.left", "Compress", "Make the PDF smaller for email", "tools.compress") { nav.picking = .compress }
+            }
         }
-        .background(Color(.systemGroupedBackground))
         .navigationTitle("Tools")
+        .toolbarTitleDisplayMode(.inlineLarge)
+        .contentMargins(.bottom, 90, for: .scrollContent)
     }
 
-    private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.headline)
-            LazyVGrid(columns: cols, spacing: 16) { content() }
-        }
-    }
-
-    private func tile(_ icon: String, _ title: String, _ id: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { ToolTile(icon: icon, title: title) }
+    private func row(_ icon: String, _ title: String, _ detail: String, _ id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { ToolRow(icon: icon, title: title, detail: detail) }
             .buttonStyle(.plain)
             .accessibilityIdentifier(id)
+    }
+}
+
+/// A tool in the Tools list: icon, name and what it does.
+struct ToolRow: View {
+    let icon: String
+    let title: String
+    let detail: String
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.system(size: 17))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 36, height: 36)
+                .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.body).foregroundStyle(.primary)
+                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
     }
 }
 

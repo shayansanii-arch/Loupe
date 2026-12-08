@@ -52,6 +52,12 @@ struct CameraView: View {
         }
     }
 
+    var hint: String {
+        if purpose != .page { return "Fit the card inside the frame" }
+        if model.edgeMode == .manual { return "Take the photo, then set the corners yourself" }
+        return model.liveQuad == nil ? "Point the camera at the page" : "Page found · tap the button"
+    }
+
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -126,6 +132,12 @@ struct CameraView: View {
 
     private var bottomBar: some View {
         VStack(spacing: 14) {
+            Text(hint)
+                .font(.footnote)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(Capsule().fill(.black.opacity(0.45)))
+                .accessibilityIdentifier("cameraHint")
             Text(stepTitle)
                 .font(.caption.weight(.semibold)).tracking(1.2)
                 .foregroundStyle(.white.opacity(0.85))
