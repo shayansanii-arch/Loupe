@@ -43,11 +43,7 @@ struct SignView: View {
     @State private var tint: Color = .black
     @State private var working = false
     @State private var pageImage: UIImage?
-    /// Writing straight on the page with a finger or Pencil.
-    @State private var penMode = false
-    @State private var pageCanvas = PKCanvasView()
-    @State private var penInk = false
-    @State private var canvasSize: CGSize = .zero
+    @State private var resizeStart: CGFloat?
 
     var urls: [URL] { store.pageURLs(scan) }
 
@@ -61,23 +57,17 @@ struct SignView: View {
                             .frame(width: r.width, height: r.height)
                             .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
                             .position(x: r.midX, y: r.midY)
-                        if !penMode {
-                            // Tap the paper to write on it.
-                            Color.clear.contentShape(Rectangle())
-                                .frame(width: r.width, height: r.height)
-                                .position(x: r.midX, y: r.midY)
-                                .onTapGesture { startPen() }
-                                .accessibilityIdentifier("signPageArea")
-                        }
                         if let signature {
                             let w = width * r.width
                             let h = w * signature.size.height / max(1, signature.size.width)
                             Image(uiImage: signature).renderingMode(.template).resizable()
                                 .foregroundStyle(tint)
                                 .frame(width: w, height: h)
-                                .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
-                                .position(x: r.minX + center.x * r.width, y: r.minY + center.y * r.height)
-                                .gesture(DragGesture()
+                                .padding(10)
+                                .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])).padding(6))
+                                .contentShape(Rectangle())
+                                // Move with one finger, pinch to resize.
+                                .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                                     .onChanged { v in
                                         if dragStart == nil { dragStart = center }
                                         let s = dragStart!
@@ -86,22 +76,30 @@ struct SignView: View {
                                     }
                                     .onEnded { _ in dragStart = nil })
                                 .simultaneousGesture(MagnifyGesture()
-                                    .onChanged { width = min(max(baseWidth * $0.magnification, 0.08), 0.9) }
+                                    .onChanged { width = min(max(baseWidth * $0.magnification, 0.08), 0.95) }
                                     .onEnded { _ in baseWidth = width })
                                 .accessibilityIdentifier("placedSignature")
-                                .allowsHitTesting(!penMode)
+                                // Corner handle: drag to make it bigger or smaller.
+                                .overlay(alignment: .bottomTrailing) {
+                                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                        .font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                                        .frame(width: 28, height: 28)
+                                        .background(Circle().fill(Color.accentColor))
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Rectangle())
+                                        .offset(x: 18, y: 18)
+                                        .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                                            .onChanged { v in
+                                                if resizeStart == nil { resizeStart = width }
+                                                // Width grows by twice the drag, as the box stays centred.
+                                                width = min(max(resizeStart! + 2 * v.translation.width / r.width, 0.08), 0.95)
+                                            }
+                                            .onEnded { _ in resizeStart = nil; baseWidth = width })
+                                        .accessibilityLabel("Resize")
+                                        .accessibilityIdentifier("resizeSignature")
+                                }
+                                .position(x: r.minX + center.x * r.width, y: r.minY + center.y * r.height)
                         }
-                        CanvasRepresentable(canvas: pageCanvas, tool: PKInkingTool(.pen, color: UIColor(tint), width: 3)) {
-                            penInk = !pageCanvas.drawing.bounds.isEmpty
-                        }
-                        .frame(width: r.width, height: r.height)
-                        .position(x: r.midX, y: r.midY)
-                        .allowsHitTesting(penMode)
-                        .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color.accentColor, lineWidth: penMode ? 2 : 0)
-                            .frame(width: r.width, height: r.height).position(x: r.midX, y: r.midY).allowsHitTesting(false))
-                        .accessibilityIdentifier("pageCanvas")
-                        .onAppear { canvasSize = r.size }
-                        .onChange(of: r.size) { _, n in canvasSize = n }
                     }
                 } else {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -114,20 +112,14 @@ struct SignView: View {
                     Stepper("Page \(page + 1) of \(urls.count)", value: $page, in: 0...(urls.count - 1))
                         .accessibilityIdentifier("signPage")
                 }
-                if penMode {
-                    HStack(spacing: 12) {
-                        Text("Write on the page with your finger").font(.subheadline).foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Clear") { pageCanvas.drawing = PKDrawing(); penInk = false }.disabled(!penInk)
-                        Button("Done") { penMode = false }.fontWeight(.semibold)
-                            .accessibilityIdentifier("penDone")
-                    }
-                    .frame(minHeight: 44)
-                } else if signature == nil {
-                    Text("Tap the page to write on it, or add a signature below.")
+                if signature == nil {
+                    Text("Draw a signature or add one from a photo.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    Text("Drag to move · drag the corner or pinch to resize")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                if signature != nil && !penMode {
+                if signature != nil {
                     HStack {
                         Text("Size").font(.subheadline).foregroundStyle(.secondary)
                         Slider(value: Binding(get: { width }, set: { width = $0; baseWidth = $0 }), in: 0.08...0.9)
@@ -163,14 +155,6 @@ struct SignView: View {
                         }
                         .accessibilityLabel("Import a signature from a photo")
                         .accessibilityIdentifier("importSignature")
-                        Button { startPen() } label: {
-                            Label("Write", systemImage: "pencil.tip")
-                                .frame(width: 96, height: 52)
-                                .background(penMode ? Color.accentColor.opacity(0.18) : Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Write on the page")
-                        .accessibilityIdentifier("writeOnPage")
                         ForEach(signatures, id: \.self) { u in
                             if let img = UIImage(contentsOfFile: u.path) {
                                 Button { signature = img } label: {
@@ -201,12 +185,12 @@ struct SignView: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Apply") { Task { await apply() } }
-                    .disabled((signature == nil && !penInk) || working)
+                    .disabled(signature == nil || working)
                     .accessibilityIdentifier("applySignature")
             }
         }
         .overlay { if working { ProgressView().controlSize(.large) } }
-        .sheet(isPresented: $drawing) {
+        .fullScreenCover(isPresented: $drawing) {
             SignaturePad { img in
                 if let u = SignatureStore.save(img) { signatures = SignatureStore.all(); signature = UIImage(contentsOfFile: u.path) }
             }
@@ -221,15 +205,11 @@ struct SignView: View {
     }
 
     private func apply() async {
-        guard let pageImage, signature != nil || penInk else { return }
+        guard let pageImage, signature != nil else { return }
         working = true
         defer { working = false }
         let size = pageImage.size
         let ink = UIColor(tint)
-        // Handwriting on the page, at the page's resolution.
-        let written: UIImage? = penInk && canvasSize.width > 0
-            ? pageCanvas.drawing.image(from: CGRect(origin: .zero, size: canvasSize), scale: size.width / canvasSize.width)
-            : nil
         let f = UIGraphicsImageRendererFormat(); f.scale = 1
         let out = UIGraphicsImageRenderer(size: size, format: f).image { _ in
             pageImage.draw(at: .zero)
@@ -238,7 +218,6 @@ struct SignView: View {
                 let rect = CGRect(x: center.x * size.width - w / 2, y: center.y * size.height - h / 2, width: w, height: h)
                 signature.withTintColor(ink, renderingMode: .alwaysTemplate).draw(in: rect)
             }
-            written?.draw(in: CGRect(origin: .zero, size: size))
         }
         guard let cg = out.cgImage else { return }
         do {
@@ -252,10 +231,6 @@ struct SignView: View {
 }
 
 extension SignView {
-    private func startPen() {
-        penMode = true
-    }
-
     /// A photo of a signature on paper: the paper becomes transparent, the ink is kept and trimmed.
     private func importSignature(_ data: Data?) {
         guard let data, let img = UIImage(data: data), let cut = Self.cutOut(img) else {
@@ -329,8 +304,8 @@ struct SignaturePad: View {
                     Rectangle().fill(Color(.separator)).frame(height: 1).padding(.horizontal, 30).padding(.bottom, 50)
                         .allowsHitTesting(false)
                 }
-                .frame(height: 240)
-                Text("Sign above the line").font(.footnote).foregroundStyle(.secondary)
+                .frame(maxHeight: 340)
+                Text("Sign above the line with your finger").font(.footnote).foregroundStyle(.secondary)
                 Spacer()
             }
             .padding(20)
@@ -353,7 +328,6 @@ struct SignaturePad: View {
                 }
             }
         }
-        .interactiveDismissDisabled()
     }
 }
 
@@ -369,6 +343,9 @@ struct CanvasRepresentable: UIViewRepresentable {
     func makeUIView(context: Context) -> PKCanvasView {
         canvas.drawingPolicy = .anyInput
         canvas.isScrollEnabled = false
+        // Dark ink on the white pad even in Dark Mode (PencilKit would turn black ink white).
+        canvas.overrideUserInterfaceStyle = .light
+        canvas.isUserInteractionEnabled = true
         canvas.tool = tool
         canvas.backgroundColor = .clear
         canvas.isOpaque = false

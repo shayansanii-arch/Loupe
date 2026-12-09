@@ -360,20 +360,25 @@ final class LoupeUITests: XCTestCase {
         tap("extractPages")
         waitLabel("viewerPageIndicator", contains: "of 2", 30)
 
-        // Sign page 1: write straight on the page first, then add a drawn signature.
+        // Sign page 1 with a signature drawn with a quick finger stroke (no hold first).
         viewerMenu("Sign")
-        tap("signPageArea")
-        let paper = wait("pageCanvas")
-        paper.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
-            .press(forDuration: 0.05, thenDragTo: paper.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.55)))
-        XCTAssertTrue(el("applySignature").isEnabled, "writing on the page should enable Apply")
-        tap("penDone")
         tap("newSignature")
         let pad = wait("signaturePad")
-        pad.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.6))
-            .press(forDuration: 0.05, thenDragTo: pad.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.4)))
+        pad.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.6))
+            .press(forDuration: 0, thenDragTo: pad.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.35)))
+        XCTAssertTrue(el("saveSignature").isEnabled, "a finger stroke should draw on the pad")
         tap("saveSignature")
-        wait("placedSignature")
+        let sig = wait("placedSignature")
+        // Move it with a finger and make it bigger with the corner handle.
+        let f0 = sig.frame
+        let c0 = sig.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        c0.press(forDuration: 0, thenDragTo: sig.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: -80, dy: -120)))
+        let f1 = el("placedSignature").frame
+        XCTAssertLessThan(f1.midY, f0.midY - 60, "signature did not move")
+        let handle = wait("resizeSignature")
+        let h0 = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        h0.press(forDuration: 0, thenDragTo: handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: 60, dy: 20)))
+        XCTAssertGreaterThan(el("placedSignature").frame.width, f1.width + 40, "signature did not get bigger")
         tap("applySignature")
         waitLabel("viewerPageIndicator", contains: "of 2", 30)
 
