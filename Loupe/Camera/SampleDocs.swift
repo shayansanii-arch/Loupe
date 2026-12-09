@@ -32,6 +32,24 @@ enum SampleDocs {
         UIColor.black.setStroke(); p.stroke()
     }
 
+    /// A photo of a blue-ink signature on slightly shaded paper.
+    static func signaturePhoto() -> Data? {
+        let sz = CGSize(width: 900, height: 600)
+        return UIGraphicsImageRenderer(size: sz, format: fmt()).image { ctx in
+            let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                               colors: [UIColor(white: 0.95, alpha: 1).cgColor, UIColor(white: 0.8, alpha: 1).cgColor] as CFArray,
+                               locations: [0, 1])!
+            ctx.cgContext.drawLinearGradient(g, start: .zero, end: CGPoint(x: sz.width, y: sz.height), options: [])
+            let p = UIBezierPath()
+            p.move(to: CGPoint(x: 150, y: 380))
+            p.addCurve(to: CGPoint(x: 330, y: 240), controlPoint1: CGPoint(x: 200, y: 150), controlPoint2: CGPoint(x: 260, y: 420))
+            p.addCurve(to: CGPoint(x: 520, y: 330), controlPoint1: CGPoint(x: 400, y: 120), controlPoint2: CGPoint(x: 450, y: 420))
+            p.addCurve(to: CGPoint(x: 760, y: 260), controlPoint1: CGPoint(x: 600, y: 230), controlPoint2: CGPoint(x: 680, y: 360))
+            p.lineWidth = 9; p.lineCapStyle = .round
+            UIColor(red: 0.1, green: 0.15, blue: 0.55, alpha: 1).setStroke(); p.stroke()
+        }.jpegData(compressionQuality: 0.9)
+    }
+
     static func cv() -> UIImage {
         UIGraphicsImageRenderer(size: size, format: fmt()).image { ctx in
             UIColor.white.setFill(); ctx.fill(CGRect(origin: .zero, size: size))

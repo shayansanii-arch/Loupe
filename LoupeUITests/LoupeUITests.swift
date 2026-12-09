@@ -360,8 +360,15 @@ final class LoupeUITests: XCTestCase {
         tap("extractPages")
         waitLabel("viewerPageIndicator", contains: "of 2", 30)
 
-        // Sign page 1 with a new signature.
+        // Sign page 1: write straight on the page first, then add a drawn signature.
         viewerMenu("Sign")
+        tap("signPageArea")
+        let paper = wait("pageCanvas")
+        paper.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: paper.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.55)))
+        XCTAssertTrue(el("applySignature").isEnabled, "writing on the page should enable Apply")
+        tap("penDone")
+        tap("newSignature")
         let pad = wait("signaturePad")
         pad.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.6))
             .press(forDuration: 0.05, thenDragTo: pad.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.4)))
@@ -396,6 +403,13 @@ final class LoupeUITests: XCTestCase {
         tap("pick.Alpha")
         wait("placedSignature", 10)
         wait("savedSignature")
+        // A signature from a photo (the paper is made transparent).
+        let before = app.descendants(matching: .any).matching(identifier: "savedSignature").count
+        tap("importSignature")
+        let more = NSPredicate(format: "count > %d", before)
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: more, evaluatedWith: app.descendants(matching: .any).matching(identifier: "savedSignature"))], timeout: 10), .completed, "imported signature missing")
+        let a = XCTAttachment(screenshot: app.screenshot()); a.name = "S1-sign-import"; a.lifetime = .keepAlways; add(a)
+        tap("applySignature")
     }
 
     /// Tabs, To Word, To Excel, Translate and ID Photo.
