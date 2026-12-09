@@ -115,6 +115,10 @@ struct WordEditorView: View {
     @State private var selection: Sel?
     @State private var editing: Sel?
     @State private var share: ShareFile?
+    @State private var saving = false
+    @State private var savedTitle: String?
+    /// The Word file this editor saves to, once saved.
+    @State private var file: SavedScan?
 
     struct Sel: Hashable, Identifiable {
         var page: Int
@@ -181,6 +185,10 @@ struct WordEditorView: View {
                     .disabled(doc == nil).accessibilityLabel("Export .docx").accessibilityIdentifier("exportOffice")
             }
         }
+        .safeAreaInset(edge: .top) {
+            SaveBar(kind: "Word", isFile: (file ?? scan).kind == "word", saving: saving, savedTitle: savedTitle) { save() }
+                .disabled(doc == nil || doc?.isEmpty == true)
+        }
         .sheet(item: $editing) { sel in
             EditTextSheet(title: sel.cell == nil ? "Edit Text" : "Edit Cell", pieces: pieces(sel)) { setPieces(sel, $0) }
         }
@@ -206,7 +214,7 @@ struct WordEditorView: View {
         history.push(d)
         f(&d)
         doc = d
-        let s = scan
+        let s = file ?? scan
         Task.detached { ScanStore.saveLayout(s, d) }
     }
 
@@ -246,8 +254,28 @@ struct WordEditorView: View {
         }
     }
 
-    private func undo() { if let d = doc, let p = history.undo(d) { doc = p; let s = scan; Task.detached { ScanStore.saveLayout(s, p) } } }
-    private func redo() { if let d = doc, let n = history.redo(d) { doc = n; let s = scan; Task.detached { ScanStore.saveLayout(s, n) } } }
+    private func undo() { if let d = doc, let p = history.undo(d) { doc = p; let s = file ?? scan; Task.detached { ScanStore.saveLayout(s, p) } } }
+    private func redo() { if let d = doc, let n = history.redo(d) { doc = n; let s = file ?? scan; Task.detached { ScanStore.saveLayout(s, n) } } }
+
+    /// Saves the edited document as a Word file in the library (a new file the first time, then in place).
+    private func save() {
+        guard let doc, !saving else { return }
+        saving = true
+        let pages = doc.pages.filter { !$0.items.isEmpty }.compactMap { p -> (CGImage, CGSize)? in
+            let r = ImageRenderer(content: PaperPage(page: p, pageIndex: 0, scale: 2, selection: .constant(nil)))
+            r.scale = 1
+            return r.cgImage.map { ($0, CGSize(width: p.width, height: p.height)) }
+        }
+        let text = doc.pages.flatMap(\.items).map(\.text).filter { !$0.isEmpty }.joined(separator: "\n")
+        Task {
+            if let s = await OfficeFile.save(from: file ?? scan, kind: "word", pages: pages, text: text, store: store,
+                                              extra: { ScanStore.saveLayout($0, doc) }) {
+                savedTitle = s.title
+                file = s
+            }
+            saving = false
+        }
+    }
 
     private func export() {
         guard let doc else { return }
@@ -410,6 +438,9 @@ struct ExcelEditorView: View {
     @State private var editing: EditCell?
     @State private var share: ShareFile?
     @State private var zoom: Double = 1
+    @State private var saving = false
+    @State private var savedTitle: String?
+    @State private var file: SavedScan?
 
     struct EditCell: Identifiable { let id = UUID(); let cell: Int }
 
@@ -480,6 +511,10 @@ struct ExcelEditorView: View {
                 .accessibilityIdentifier("exportOffice")
             }
         }
+        .safeAreaInset(edge: .top) {
+            SaveBar(kind: "Excel", isFile: (file ?? scan).kind == "excel", saving: saving, savedTitle: savedTitle) { save() }
+                .disabled(sheets?.isEmpty ?? true)
+        }
         .sheet(item: $editing) { e in
             EditTextSheet(title: "Edit Cell", pieces: [sheets?[current].table.cells[e.cell].text ?? ""]) { p in
                 mutate(e.cell) { $0.text = p.first ?? "" }
@@ -500,12 +535,32 @@ struct ExcelEditorView: View {
         history.push(s)
         f(&s[current].table.cells[i])
         sheets = s
-        let scan = scan
+        let scan = file ?? scan
         Task.detached { ScanStore.saveSheets(scan, s) }
     }
 
+    private func save() {
+        guard let sheets, !saving else { return }
+        saving = true
+        let pages = sheets.compactMap { sh -> (CGImage, CGSize)? in
+            let r = ImageRenderer(content: SheetGrid(sheet: sh, scale: 1, selected: .constant(nil)).padding(16).background(Color.white))
+            r.scale = 2
+            guard let img = r.cgImage else { return nil }
+            return (img, CGSize(width: Double(img.width) / 2, height: Double(img.height) / 2))
+        }
+        let text = sheets.flatMap { $0.table.cells.map(\.text) }.filter { !$0.isEmpty }.joined(separator: "\n")
+        Task {
+            if let s = await OfficeFile.save(from: file ?? scan, kind: "excel", pages: pages, text: text, store: store,
+                                              extra: { ScanStore.saveSheets($0, sheets) }) {
+                savedTitle = s.title
+                file = s
+            }
+            saving = false
+        }
+    }
+
     private func undo() {
-        if let s = sheets, let p = history.undo(s) { sheets = p; let scan = scan; Task.detached { ScanStore.saveSheets(scan, p) } }
+        if let s = sheets, let p = history.undo(s) { sheets = p; let scan = file ?? scan; Task.detached { ScanStore.saveSheets(scan, p) } }
     }
 
     private func export(csv: Bool) {
@@ -592,5 +647,76 @@ struct SheetGrid: View {
         .frame(width: hw + W, height: hh + H, alignment: .topLeading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tablePreview")
+    }
+}
+
+
+// MARK: - Saving as a file
+
+/// "Save" strip at the top of the Word and Excel editors.
+struct SaveBar: View {
+    let kind: String
+    let isFile: Bool
+    let saving: Bool
+    let savedTitle: String?
+    let onSave: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let savedTitle {
+                Label("Saved to Files as “\(savedTitle)”", systemImage: "checkmark.circle.fill")
+                    .font(.footnote).foregroundStyle(.green).lineLimit(1)
+                    .accessibilityIdentifier("officeSaved")
+            } else {
+                Text(isFile ? "Changes are kept. Save to update the file." : "Save it as a \(kind) file in your library.")
+                    .font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer(minLength: 0)
+            Button(action: onSave) {
+                if saving { ProgressView() } else { Text("Save").fontWeight(.semibold) }
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("saveOffice")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+        .background(.bar)
+    }
+}
+
+enum OfficeFile {
+    /// Writes the edited pages as a library item of the given kind. From a scan: a new item;
+    /// from a Word or Excel file: the same item, updated.
+    @MainActor
+    static func save(from scan: SavedScan, kind: String, pages: [(CGImage, CGSize)], text: String,
+                     store: ScanStore, extra: @escaping @Sendable (SavedScan) -> Void) async -> SavedScan? {
+        guard let first = pages.first?.0 else { return nil }
+        var m = scan
+        if scan.kind != kind {
+            m.id = UUID()
+            m.title = scan.title + (kind == "word" ? " (Word)" : " (Excel)")
+            m.kind = kind
+        }
+        m.date = Date()
+        m.dpi = 144
+        m.widthPx = first.width; m.heightPx = first.height
+        m.pageCount = pages.count
+        let meta = m
+        let images = pages.map(\.0)
+        let inches = pages.map { CGSize(width: $0.1.width / 72, height: $0.1.height / 72) as CGSize? }
+        let ok = await Task.detached { () -> Bool in
+            do {
+                try ScanStore.write(pages: images, meta: meta, pageInches: inches)
+                extra(meta)
+                try? text.write(to: ScanStore.folder(meta).appendingPathComponent("text.txt"), atomically: true, encoding: .utf8)
+                return true
+            } catch { return false }
+        }.value
+        guard ok else { return nil }
+        store.reload()
+        return store.scans.first { $0.id == meta.id } ?? meta
     }
 }

@@ -122,7 +122,11 @@ extension View {
         navigationDestination(for: Route.self) { r in
             Group {
                 switch r {
-            case .scan(let s): ViewerView(scan: s, store: store)
+            case .scan(let s):
+                // Saved Word and Excel files open straight in their editor.
+                if s.kind == "word" { WordEditorView(scan: s, store: store) }
+                else if s.kind == "excel" { ExcelEditorView(scan: s, store: store) }
+                else { ViewerView(scan: s, store: store) }
             case .tools: ToolsView(model: model, store: store, onImportFiles: importFiles)
             case .pages(let s, let m): PageEditorView(scan: s, mode: m, store: store, model: model)
             case .merge: MergeView(store: store, model: model)
@@ -612,7 +616,13 @@ struct ScanRow: View {
                         Text("\(scan.date.formatted(.dateTime.month(.abbreviated).day().hour().minute())) · \(scan.pageCount) page\(scan.pageCount == 1 ? "" : "s")")
                             .font(.caption).foregroundStyle(.secondary)
                             .accessibilityIdentifier("pageCount")
-                        Text(scan.category.rawValue).font(.caption2).foregroundStyle(.tertiary)
+                        if scan.kind == "word" || scan.kind == "excel" {
+                            Label(scan.kind == "word" ? "Word" : "Excel", systemImage: scan.kind == "word" ? "doc.richtext.fill" : "tablecells.fill")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(scan.kind == "word" ? Color.blue : Color.green)
+                        } else {
+                            Text(scan.category.rawValue).font(.caption2).foregroundStyle(.tertiary)
+                        }
                     }
                     Spacer(minLength: 0)
                 }

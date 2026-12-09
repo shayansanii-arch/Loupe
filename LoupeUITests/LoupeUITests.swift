@@ -502,6 +502,10 @@ final class LoupeUITests: XCTestCase {
         f.typeText(" Edited")
         tap("editDone")
         sleep(1); shot("L3-word-edited")
+        // Save: a new Word file in the library.
+        tap("saveOffice")
+        wait("officeSaved", 30)
+        shot("L3b-word-saved")
         tap("exportOffice")
         sleep(2); shot("L4-word-share")
         app.swipeDown(velocity: .fast)
@@ -518,6 +522,20 @@ final class LoupeUITests: XCTestCase {
         let x = app.buttons["Excel (.xlsx)"].firstMatch
         XCTAssertTrue(x.waitForExistence(timeout: 5)); x.tap()
         sleep(3); shot("L7-excel-share")
+        app.swipeDown(velocity: .fast); sleep(1)
+        tap("saveOffice")
+        wait("officeSaved", 30)
+        // Back to Home: both files are listed and open straight in their editor, with the changes.
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let wordRow = app.descendants(matching: .any).matching(identifier: "scanRow").matching(NSPredicate(format: "label CONTAINS 'Docs (Word)'")).firstMatch
+        XCTAssertTrue(wordRow.waitForExistence(timeout: 10), "Word file not in the library")
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "scanRow").matching(NSPredicate(format: "label CONTAINS 'Docs (Excel)'")).firstMatch.exists, "Excel file not in the library")
+        shot("L8-home-files")
+        wordRow.tap()
+        wait("wordPreview", 30)
+        let edited = app.descendants(matching: .any).matching(identifier: "docText").matching(NSPredicate(format: "label CONTAINS 'Edited'")).firstMatch
+        XCTAssertTrue(edited.waitForExistence(timeout: 20), "the saved Word file lost the edit")
     }
 
     /// Not a check: saves screenshots of the main screens (run on its own).
